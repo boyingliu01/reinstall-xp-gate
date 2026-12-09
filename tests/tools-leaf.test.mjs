@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { tmpDir } from './fixtures.mjs';
 
 import {
   npmLatest,
@@ -211,14 +215,25 @@ function pipRow(name = 'lizard') {
 }
 
 /**
- * Run pipProbe with pip metadata answering `shown` and the PATH probe at `path`.
+ * A `pipToolRuntime` answer: the shebang interpreter and the metadata it reads.
+ *
+ * This is what pipProbe consults now. It used to ask `pipShowVersion(pkg,
+ * pythonBin)`, which reported the version of whichever `python` came first on
+ * PATH -- measured 2026-12-09 that meant lizard 1.26.1 / semgrep 1.188.0 while
+ * the gate executed 1.25.1 / 1.183.0 from a different interpreter.
+ */
+function runtime(path = '/usr/bin/lizard', version = '1.17.10', interpreter = '/usr/bin/python3') {
+  return () => ({ path, interpreter, version });
+}
+
+/**
+ * Run pipProbe with metadata answering `shown` and the PATH probe at `path`.
  * The metadata branch decides version/path precedence, so every case here
  * controls the two sources independently.
  */
 function probeWithPip(row, { shown = '1.17.10', path = '/usr/bin/lizard', version = '1.17.10' } = {}) {
   pipProbe({ name: row.name, pkg: row.pkg }, row, {
-    pythonBin: () => '/usr/bin/python3',
-    pipShowVersion: () => shown,
+    pipToolRuntime: runtime(path, shown),
     toolVersion: () => ({ path, version }),
   });
   return row;
@@ -236,8 +251,7 @@ test('pipProbe synthesises a path when pip knows the package but PATH does not',
   // say how to reach it rather than being empty.
   const row = pipRow();
   pipProbe({ name: 'lizard', pkg: 'lizard' }, row, {
-    pythonBin: () => '/usr/bin/python3',
-    pipShowVersion: () => '1.17.10',
+    pipToolRuntime: runtime('', '1.17.10'),
     toolVersion: () => ({ path: '', version: '' }),
   });
   assert.equal(row.present, true);
@@ -247,8 +261,7 @@ test('pipProbe synthesises a path when pip knows the package but PATH does not',
 test('pipProbe falls back to the PATH probe when pip metadata is empty', () => {
   const row = pipRow();
   pipProbe({ name: 'lizard', pkg: 'lizard' }, row, {
-    pythonBin: () => '/usr/bin/python3',
-    pipShowVersion: () => '',
+    pipToolRuntime: runtime('/usr/local/bin/lizard', ''),
     toolVersion: () => ({ path: '/usr/local/bin/lizard', version: '1.17.10' }),
   });
   assert.equal(row.present, true);
@@ -259,8 +272,7 @@ test('pipProbe falls back to the PATH probe when pip metadata is empty', () => {
 test('pipProbe leaves the row absent when neither source answers', () => {
   const row = pipRow();
   pipProbe({ name: 'lizard', pkg: 'lizard' }, row, {
-    pythonBin: () => '',
-    pipShowVersion: () => '',
+    pipToolRuntime: runtime('', ''),
     toolVersion: () => ({ path: '', version: '' }),
   });
   assert.equal(row.present, false);
@@ -336,4 +348,117 @@ test('latestFor answers empty for a kind with no release channel', async () => {
 test('latestFor normalises the npm answer through semverOf', async () => {
   const v = await latestFor({ kind: 'npm', pkg: 'x' }, { npmLatest: () => '  v5.4.3\n' });
   assert.equal(v, '5.4.3');
+});
+
+// ---------------------------------------------------------------------------
+// Issue #7: the version must come from the interpreter the GATE runs.
+//
+// MEASURED 2026-12-09 on this machine:
+//
+//   lizard   shebang /usr/bin/python3 (3.10) -> runs 1.25.1 | `python` (3.14) says 1.26.1
+//   semgrep  shebang /usr/bin/python3 (3.10) -> runs 1.183.0 | `python` (3.14) says 1.188.0
+//   checkov  shebang ~/.npm-global/bin/python (3.14) -> both agree
+//
+// So the report described a build the gate never executed, and `upgradeTool`
+// (which used `pythonBin()`) upgraded the interpreter the gate does not use.
+// ---------------------------------------------------------------------------
+
+import { shebangBin, metadataVersion, pipToolRuntime } from '../scripts/lib/probes.mjs';
+
+/** A fake script file whose first line is `shebang`. */
+function scriptWithShebang(t, shebang) {
+  const file = path.join(tmpDir(t), 'tool');
+  fs.writeFileSync(file, `${shebang}\nprint("body")\n`);
+  return file;
+}
+
+test('shebangBin reads the interpreter a console script will actually run under', (t) => {
+  assert.equal(shebangBin(scriptWithShebang(t, '#!/usr/bin/python3')), '/usr/bin/python3');
+  assert.equal(shebangBin(scriptWithShebang(t, '#!/home/u/.npm-global/bin/python -X utf8')), '/home/u/.npm-global/bin/python');
+});
+
+test('shebangBin resolves `env python3` through PATH, not by guessing', (t) => {
+  const file = scriptWithShebang(t, '#!/usr/bin/env python3');
+  const looked = [];
+  const got = shebangBin(file, { whichImpl: (name) => { looked.push(name); return `/opt/bin/${name}`; } });
+  assert.equal(got, '/opt/bin/python3');
+  assert.deepEqual(looked, ['python3'], 'env takes the first non-flag argument as the program');
+});
+
+test('shebangBin returns empty for a file with no shebang, so the caller can fall back', (t) => {
+  const file = path.join(tmpDir(t), 'binary');
+  fs.writeFileSync(file, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]));
+  assert.equal(shebangBin(file), '');
+  assert.equal(shebangBin(path.join(tmpDir(t), 'missing')), '');
+});
+
+test('metadataVersion asks the given interpreter, not some other python', () => {
+  const calls = [];
+  const version = metadataVersion('lizard', '/usr/bin/python3', (cmd, args) => {
+    calls.push({ cmd, args });
+    return ok('1.25.1\n');
+  });
+  assert.equal(version, '1.25.1');
+  assert.equal(calls[0].cmd, '/usr/bin/python3');
+  assert.match(calls[0].args.join(' '), /importlib\.metadata/);
+});
+
+test('metadataVersion returns empty instead of throwing when the interpreter fails', () => {
+  assert.equal(metadataVersion('lizard', '/usr/bin/python3', () => fail(1)), '');
+  assert.equal(metadataVersion('lizard', '', () => ok('1.0.0')), '', 'no interpreter means no answer');
+});
+
+test('pipToolRuntime pairs the shebang interpreter with ITS metadata', () => {
+  const runtime = pipToolRuntime('lizard', {
+    which: () => '/home/u/.local/bin/lizard',
+    shebangBin: () => '/usr/bin/python3',
+    pythonBin: () => '/some/other/python',
+    metadataVersion: (pkg, interp) => (interp === '/usr/bin/python3' ? '1.25.1' : '9.9.9'),
+  });
+  assert.deepEqual(runtime, {
+    path: '/home/u/.local/bin/lizard',
+    interpreter: '/usr/bin/python3',
+    version: '1.25.1',
+  });
+});
+
+test('pipToolRuntime falls back to pythonBin only when there is no shebang', () => {
+  const runtime = pipToolRuntime('lizard', {
+    which: () => '/home/u/.local/bin/lizard',
+    shebangBin: () => '',
+    pythonBin: () => '/fallback/python',
+    metadataVersion: () => '1.25.1',
+  });
+  assert.equal(runtime.interpreter, '/fallback/python');
+});
+
+test('a banner/metadata split is reported, not silently resolved', () => {
+  // Two interpreters installed two versions. The metadata (from the shebang
+  // interpreter) is what the gate runs, so it wins the version column -- but a
+  // reader has to be able to see that the PATH banner disagreed.
+  const row = { name: 'lizard', kind: 'pip', pkg: 'lizard', path: '', present: false, version: '', latest: '' };
+  pipProbe({ name: 'lizard', pkg: 'lizard' }, row, {
+    pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '/usr/bin/python3', version: '1.25.1' }),
+    toolVersion: () => ({ path: '/usr/bin/lizard', version: 'lizard 1.26.1' }),
+  });
+  assert.equal(row.version, '1.25.1', 'the gate runs the shebang interpreter, so that version decides');
+  assert.equal(row.banner, '1.26.1');
+  assert.match(row.versionConflict, /1\.25\.1/);
+  assert.match(row.versionConflict, /1\.26\.1/);
+});
+
+test('agreeing or single-source versions report no conflict', () => {
+  const agreeing = { name: 'lizard', kind: 'pip', pkg: 'lizard', path: '', present: false, version: '', latest: '' };
+  pipProbe({ name: 'lizard', pkg: 'lizard' }, agreeing, {
+    pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '/usr/bin/python3', version: '1.25.1' }),
+    toolVersion: () => ({ path: '/usr/bin/lizard', version: 'lizard 1.25.1' }),
+  });
+  assert.equal(agreeing.versionConflict, '');
+
+  const metadataOnly = { name: 'lizard', kind: 'pip', pkg: 'lizard', path: '', present: false, version: '', latest: '' };
+  pipProbe({ name: 'lizard', pkg: 'lizard' }, metadataOnly, {
+    pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '/usr/bin/python3', version: '1.25.1' }),
+    toolVersion: () => ({ path: '/usr/bin/lizard', version: '' }),
+  });
+  assert.equal(metadataOnly.versionConflict, '', 'one unanswered source is not a disagreement');
 });

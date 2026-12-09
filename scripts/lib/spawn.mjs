@@ -135,17 +135,39 @@ export function which(tool) {
   return r.status === 0 ? String(r.stdout).trim() : '';
 }
 
-/** First non-empty line a tool prints for a version flag. */
+/** The only version flag that is safe to try on an unknown tool. */
+const VERSION_FLAG = '--version';
+
+/**
+ * First non-empty line a tool prints for `--version`, or '' when it prints none.
+ *
+ * WHY ONLY ONE FLAG (measured 2026-12-09, idle machine, load 0.3)
+ * --------------------------------------------------------------
+ * This used to try `--version`, `-v`, `-V` and `version` in turn until one
+ * produced output. Measured per flag:
+ *
+ *   semgrep --version   1148 ms  -> EMPTY, so the loop continued
+ *   semgrep -v          4664 ms  -> "running 1074 rules from 1 config"  (a scan!)
+ *   semgrep -V           221 ms  -> "Usage: semgrep scan ..."
+ *   semgrep version     4413 ms  -> "[ERROR] Invalid scanning root: version"
+ *
+ * Two of those four are not version probes at all: `-v` runs a rule scan and a
+ * bare `version` is taken as a scan TARGET. A probe that starts an analysis to
+ * ask "which version are you" is both slow and wrong, and the cost lands on
+ * every reinstall. checkov measured 5710 ms through this loop against 2220 ms
+ * for one `--version`.
+ *
+ * `--version` is the only form that is conventional AND non-destructive for a
+ * tool we know nothing about. A tool that does not answer it falls back to its
+ * package metadata (see `pipProbe`), which is cheaper and, for a pip install,
+ * describes the interpreter that would actually run it.
+ */
 function versionLine(resolved) {
-  for (const flag of ['--version', '-v', '-V', 'version']) {
-    const r = probe(resolved, [flag]);
-    const first = stripNul(`${r.stdout || ''}${r.stderr || ''}`)
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .find(Boolean);
-    if (first) return first;
-  }
-  return '';
+  const r = probe(resolved, [VERSION_FLAG]);
+  return stripNul(`${r.stdout || ''}${r.stderr || ''}`)
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .find(Boolean) || '';
 }
 
 export function toolVersion(tool) {

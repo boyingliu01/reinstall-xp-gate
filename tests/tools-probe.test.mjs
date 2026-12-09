@@ -271,13 +271,59 @@ test('pip upgrade runs pip install -U through the discovered interpreter', () =>
 });
 
 test('pip upgrade fails without touching the system when no interpreter exists', () => {
+  // The interpreter is the tool's OWN shebang, not `pythonBin()`: a missing one
+  // must stop the upgrade rather than fall back to some other python, which is
+  // how an upgrade previously reported success while the gate stayed on the old
+  // build (measured 2026-12-09: lizard/semgrep run under /usr/bin/python3 while
+  // `python` on PATH is 3.14).
   let spawned = false;
+  const logs = [];
   const code = upgradeTool(
     { name: 'lizard', kind: 'pip', pkg: 'lizard' },
-    { pythonBin: () => '', run: () => { spawned = true; return ok(); } },
+    {
+      pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '', version: '1.25.1' }),
+      pythonBin: () => '/usr/lib/should-not-be-used/python',
+      log: (m) => logs.push(m),
+      run: () => { spawned = true; return ok(); },
+    },
   );
   assert.equal(code, 1);
-  assert.equal(spawned, false);
+  assert.equal(spawned, false, 'no interpreter means no install attempt');
+  assert.match(logs.join('\n'), /pip install -U lizard/, 'the operator must be told how to do it');
+});
+
+test('pip upgrade targets the interpreter the gate runs, not the first python on PATH', () => {
+  const calls = [];
+  const logs = [];
+  const code = upgradeTool(
+    { name: 'semgrep', kind: 'pip', pkg: 'semgrep' },
+    {
+      pipToolRuntime: () => ({ path: '/home/bull/.local/bin/semgrep', interpreter: '/usr/bin/python3', version: '1.183.0' }),
+      pythonBin: () => '/home/bull/.npm-global/bin/python',
+      log: (m) => logs.push(m),
+      run: (cmd, args) => { calls.push({ cmd, args }); return ok(); },
+    },
+  );
+  assert.equal(code, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cmd, '/usr/bin/python3', 'the shebang interpreter is the upgrade target');
+  assert.deepEqual(calls[0].args, ['-m', 'pip', 'install', '-U', 'semgrep']);
+  assert.match(logs.join('\n'), /\/usr\/bin\/python3/, 'the log must name the interpreter it touched');
+});
+
+test('a failed pip upgrade says so instead of leaving the old build in place silently', () => {
+  const logs = [];
+  const code = upgradeTool(
+    { name: 'lizard', kind: 'pip', pkg: 'lizard' },
+    {
+      pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '/usr/bin/python3', version: '1.25.1' }),
+      log: (m) => logs.push(m),
+      run: () => fail(2),
+    },
+  );
+  assert.equal(code, 2);
+  assert.match(logs.join('\n'), /升级失败/, 'a failed upgrade must be reported');
+  assert.match(logs.join('\n'), /门禁仍会执行旧版本/, 'and must say the gate is still on the old version');
 });
 
 test('pip upgrade propagates a failing install status', () => {

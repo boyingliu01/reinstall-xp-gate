@@ -212,9 +212,22 @@ if (apply) {
 section('3/6 依赖工具');
 const toolRows = await toolReport();
 table(
-  ['tool', 'kind', 'installed', 'latest', 'status'],
-  toolRows.map((r) => [r.name, r.kind, r.present ? r.version || '?' : '(missing)', r.latest || '?', r.status])
+  ['tool', 'kind', 'installed', 'latest', 'status', 'interpreter'],
+  toolRows.map((r) => [
+    r.name,
+    r.kind,
+    r.present ? r.version || '?' : '(missing)',
+    r.latest || '?',
+    r.status,
+    // ISSUE #7: the interpreter the gate actually runs this tool under. It is
+    // routinely NOT the first `python` on PATH, and an upgrade aimed at the
+    // wrong one reports success while changing nothing.
+    (r.interpreter || '').replace(HOME, '~'),
+  ])
 );
+// A split install (two interpreters, two versions) is a real defect the old
+// report could not express: it silently picked one and called the tool current.
+for (const r of toolRows.filter((row) => row.versionConflict)) item('WARN', `${r.name}: ${r.versionConflict}`);
 const outdated = toolRows.filter((r) => r.status === 'outdated');
 const missing = toolRows.filter((r) => r.status === 'missing');
 const unverified = toolRows.filter((r) => r.status === 'unverified');

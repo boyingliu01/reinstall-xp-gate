@@ -5,6 +5,7 @@ import {
   npmLatest,
   pythonBin,
   pipShowVersion,
+  pipToolRuntime,
   pipLatest,
   pypiLatest,
   githubLatest,
@@ -34,6 +35,19 @@ export const TOOLS = [
 /**
  * Fill the version/path of a pip-managed tool from whichever source answers.
  *
+ * TWO SOURCES, AND WHICH ONE WINS (measured 2026-12-09)
+ * -----------------------------------------------------
+ * The runtime probe now asks the interpreter named in the tool's OWN shebang
+ * (`pipToolRuntime`), so `version` describes the build the gate executes and
+ * `path` describes the same file. Asking `pythonBin()` instead reported
+ * lizard 1.26.1 / semgrep 1.188.0 on a machine whose gates run 1.25.1 / 1.183.0
+ * from a different interpreter.
+ *
+ * The banner is kept as a second opinion: it is the only answer available when
+ * the interpreter cannot read metadata, and when the two DISAGREE that is worth
+ * saying out loud rather than silently picking one. `versionConflict` carries
+ * that disagreement to the report.
+ *
  * `deps` carries the same lookups `detect` received. Without threading them
  * through, injecting `toolVersion` at the top still let this function call the
  * real one -- each test then paid a live `which python` round trip, which is
@@ -41,12 +55,31 @@ export const TOOLS = [
  */
 export function pipProbe(spec, row, deps = {}) {
   const d = resolveDeps(deps);
-  const shown = d.pipShowVersion(spec.pkg, d.pythonBin);
+  const runtime = d.pipToolRuntime(spec.name, deps);
   const probe = d.toolVersion(spec.name);
-  if (!shown && !probe.path) return;
-  row.present = true;
-  row.version = pipVersion(shown, probe.version);
-  row.path = pipPath(shown, probe.path, spec.pkg);
+  const path = runtime.path || probe.path;
+  if (!runtime.version && !path) return;
+  Object.assign(row, pipFields(runtime, probe, path, spec.pkg));
+}
+
+/**
+ * The row fields a pip tool contributes, as one object.
+ *
+ * Split out of `pipProbe` for the complexity budget: filling them inline cost
+ * four fallbacks (`||`) plus the two-source decision and measured CCN 6 against
+ * the ceiling of 5. Keeping the assignment flat also means adding a field costs
+ * a key here rather than a branch there.
+ */
+function pipFields(runtime, probe, path, pkg) {
+  const banner = semverOf(probe.version);
+  return {
+    present: true,
+    version: pipVersion(runtime.version, probe.version),
+    path: pipPath(path, pkg),
+    interpreter: runtime.interpreter || '',
+    banner,
+    versionConflict: versionConflict(banner, runtime.version),
+  };
 }
 
 /**
@@ -59,10 +92,23 @@ function pipVersion(shown, probed) {
   return semverOf(probed) || probed;
 }
 
+/**
+ * A one-line description of a banner/metadata disagreement, or '' when they
+ * agree or one of them is missing.
+ *
+ * Equal versions are not a conflict, and neither is "only one answered": the
+ * point is to surface a REAL split install (two interpreters, two versions),
+ * not to warn on every tool that prints an unparseable banner.
+ */
+export function versionConflict(banner, metadata) {
+  if (!banner || !metadata || cmpVersion(banner, metadata) === 0) return '';
+  return `Python 元数据称 ${metadata}，但 PATH 上该工具自报 ${banner}（两处安装不一致）`;
+}
+
 /** A venv install is not on PATH, so the path has to say how to reach it. */
-function pipPath(shown, probedPath, pkg) {
-  if (!shown) return probedPath;
-  return probedPath || `python -m pip show ${pkg}`;
+function pipPath(resolvedPath, pkg) {
+  if (resolvedPath) return resolvedPath;
+  return `python -m pip show ${pkg}`;
 }
 
 /**
@@ -85,6 +131,7 @@ const DEFAULT_DEPS = {
   toolVersion,
   pipProbe,
   pipShowVersion,
+  pipToolRuntime,
   pythonBin,
   run,
   runNpm,
@@ -172,7 +219,27 @@ export async function classify(row, lookup = latestFor) {
  */
 export function statusOf(row) {
   if (row.latest) return cmpVersion(row.version, row.latest) < 0 ? 'outdated' : 'ok';
+  // Nothing was compared. That is 'unverified', and it stays 'unverified' --
+  // treating it as 'ok' would certify a tool current on the strength of a failed
+  // network call. `node` is the documented exception (it has no peer version).
   return row.kind === 'node' ? 'ok' : 'unverified';
+}
+
+/**
+ * The status to ACT in -- the decision contract the operator asked for:
+ * "newer or equal is fine; only genuinely behind needs attention".
+ *
+ * `statusOf` answers "was the comparison completed", which is the right
+ * question for a report and the wrong one for "must I do something". When the
+ * newest version cannot be looked up, an installed tool is not known to be
+ * behind, so it needs no upgrade; it is reported as `unverified` in the detail
+ * and nowhere else. Collapsing the two is what made `reinstall` warn about
+ * three binary tools whose `latest` was simply unreachable.
+ */
+export function actionableStatus(row) {
+  const status = statusOf(row);
+  if (status !== 'unverified') return status;
+  return 'ok';
 }
 
 /** 8 个门禁 CLI 的存在性 + 版本 + 可达最新。 */
@@ -192,12 +259,38 @@ function upgradeNpm(row, d) {
   return r.status ?? 1;
 }
 
-/** `pip install -U <pkg>`; without an interpreter there is nothing to run. */
+/**
+ * `pip install -U <pkg>` through the interpreter the GATE actually runs.
+ *
+ * WHY NOT `pythonBin()` (measured 2026-12-09)
+ * -------------------------------------------
+ * `pythonBin()` is the first `python` on PATH; the gate runs whatever the
+ * tool's own shebang names. On this machine those were different interpreters
+ * for two of three pip tools, so upgrading through `pythonBin()` reported
+ * success while the gate kept executing the old build -- the upgrade silently
+ * missed its target.
+ *
+ * So the target is the shebang interpreter, reported explicitly in the log,
+ * because "which python did that touch" is exactly the question that was
+ * previously unanswerable. A missing interpreter is a failure with an
+ * instruction, never a fallback to some other python: a fallback would recreate
+ * the silent miss this function exists to prevent.
+ */
 function upgradePip(row, d) {
-  const py = d.pythonBin();
-  if (!py) return 1;
+  const runtime = d.pipToolRuntime(row.name);
+  const py = runtime.interpreter;
+  if (!py) {
+    d.log(`  ${row.name}: 找不到该工具的解释器，无法升级；请手工执行: pip install -U ${row.pkg}`);
+    return 1;
+  }
+  d.log(`  ${row.name}: 升级 ${py} 里的 ${row.pkg}（门禁执行的就是这个解释器）`);
   const r = d.run(py, ['-m', 'pip', 'install', '-U', row.pkg], { stdio: 'inherit', timeout: PACKAGE_INSTALL_TIMEOUT_MS });
-  return r.status ?? 1;
+  const code = r.status ?? 1;
+  if (code !== 0) {
+    d.log(`  ${row.name}: 升级失败（退出码 ${code}）。门禁仍会执行旧版本。`
+      + ` 手工重试: ${py} -m pip install -U ${row.pkg}`);
+  }
+  return code;
 }
 
 /**
@@ -231,6 +324,11 @@ export {
   npmLatest,
   pythonBin,
   pipShowVersion,
+  pipToolRuntime,
+  // Which interpreter a console script actually runs under -- the difference
+  // between "python is installed" and "the gate runs this build" (issue #7).
+  shebangBin,
+  metadataVersion,
   pipLatest,
   fetchJsonVersion,
   pypiLatest,
