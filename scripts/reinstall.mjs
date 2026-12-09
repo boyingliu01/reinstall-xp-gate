@@ -14,6 +14,7 @@ import {
   makeRunDir, snapshotConfig, collectBaseline, writeBaseline,
 } from './lib/baseline.mjs';
 import { toolReport, upgradeTool } from './lib/tools.mjs';
+import { OFFICIAL_REGISTRY } from './lib/probes.mjs';
 import { defaultSource, syncSelf } from './lib/selfsync.mjs';
 import {
   backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots,
@@ -178,10 +179,17 @@ if (apply) {
     log(`先恢复 ${dest}（init 依赖其中的 channels 决定是否部署原生 agent）`);
   }
 
-  const latest = String(runNpm(['view', PKG, 'version'], { timeout: 60000 }).stdout || '').trim();
-  if (latest) log(`registry latest = ${latest}`);
+  // Install from the OFFICIAL registry, not whatever `~/.npmrc` points at. A
+  // mirror that has not synced the newest release would otherwise make
+  // `@latest` install the previous version while reporting success -- measured
+  // 2026-11-27, when 0.39.0 existed upstream but npmmirror still served 0.38.126.
+  const latest = String(runNpm(['view', PKG, 'version', `--registry=${OFFICIAL_REGISTRY}`, '--prefer-online'], { timeout: 60000 }).stdout || '').trim();
+  if (latest) log(`官方源 latest = ${latest}`);
 
-  const inst = runNpm(['install', '-g', `${PKG}@latest`], { stdio: 'inherit', timeout: 900000 });
+  const inst = runNpm(
+    ['install', '-g', `${PKG}@latest`, `--registry=${OFFICIAL_REGISTRY}`],
+    { stdio: 'inherit', timeout: 900000 }
+  );
   log(`npm install 退出码 ${inst.status}`);
   if (inst.status !== 0) abort('npm 安装最新版失败，旧版已被卸载；.delphi-config.json 在 ' + path.join(runDir, '.delphi-config.json'));
   resetPackageDir();

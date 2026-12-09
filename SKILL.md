@@ -136,8 +136,67 @@ Windows 下若 `node` 不在 PATH，用 `"/c/Program Files/nodejs/node.exe"` 加
 | 2 安装 | 恢复 `.delphi-config.json` → `npm i -g @latest` → `install --global` → `update-hooks --global` | 安装版本 = registry latest；`mode=global` |
 | 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep/npx/jq | 全部存在；npm/pip 系可达最新；二进制无法判定时标 UNVERIFIED |
 | 4 skill | 发布包 `skills/*` 为唯一事实源，逐个 agent 比对 | 每个 agent 根下集合 = 发布包集合，内容哈希一致 |
-| 5 插件 | Qoder 钩子、OpenCode 包、DSH profile 包、Claude 插件（如启用） | 版本 = CLI 版本；Qoder 原生 `delphi-*.md` 数量为 0 |
+| 5 插件 | Qoder 钩子、OpenCode 包、DSH profile 包、Claude 插件（如启用）；**运行中的 DSH 是否已加载新插件** | 插件版本 = **插件自己的** latest（与 CLI 版本无关）；Qoder 原生 `delphi-*.md` 数量为 0；`dsh plugin loaded` 不 FAIL |
 | 6 行为 | `doctor`、`doctor delphi`、**灰盒注入测试**、`delphi-review` 冒烟 | 无 FAIL；SKIP 有解释；门禁真拦住注入的缺陷 |
+
+### 升级插件后要不要重启 DSH
+
+**skill 和 git hook 一定动态生效；插件代码不一定。**
+
+| 部分 | 生效方式 | 需重启？ |
+|---|---|---|
+| skill | DSH 用 chokidar + `watchFile` 监听 skills 根，改文件即生效 | 否 |
+| git hook | 每次 commit 由 git 新起进程执行，读磁盘最新文件 | 否 |
+| 插件代码 | `dsh-hmr` **只在 profile 重新组合时**替换 | **看情况** |
+
+**2026-12-07 实测推翻了一个错误结论。** 此前本文件写"插件升级无需重启"，
+依据是 12-04 那次：进程 15:23 启动、插件 18:09 安装、`delphi-review` 报 0.41.79，
+于是推断 HMR 生效。**这个推断是错的**——那次能生效是因为 `cordis.patch.yml`
+恰好在 18:19 被改动过，触发了重新组合。
+
+今天（12-07）`dsh plugin add` 把插件升到 0.41.85，HMR 仍启用，
+但 `delphi-review` 报的仍是 **0.41.79**。`dsh-hmr` 文档写得很明确：
+
+> manifest 通知仅在有序的 `dsh.profile.bundles` 列表变化时触发重载。
+
+`dsh plugin add` 只改版本号，**不动 bundles 列表**，所以没有重新组合，也就没有重载。
+
+**结论**：`dsh plugin add` 之后，运行中的插件**可能仍是旧版**。不要假设。
+
+**不要用「Node ESM 模块缓存」推理这件事**（同进程二次 `import()` 确实不重读磁盘，
+但 HMR 是停旧插件再导入新模块）；**也不要只看「HMR 已启用」就推断已生效**——
+必须验证。两次推理我都错过一次。
+
+**如何确认运行中的版本**：没有本地 API（唯一路由 `/api/plugin-manager/detail-file`
+只回图片；ESM 不 mmap；inspector 未开）。唯一权威途径是插件的自报
+——`delphi-review` 输出末尾的 `plugin: X.Y.Z`，代价是一次真实外部模型调用。
+
+**如何让它生效**：改 `cordis.patch.yml`（哪怕只加一行注释）触发重新组合，
+或重启 DSH。前者风险是可能连带重载其他插件。
+
+**如何升级插件**：两行命令都不保证触发重新组合，但**必须用对的包管理器**：
+
+```bash
+cd ~/.config/opencode && npm install @boyingliu01/opencode-plugin@<version> --save-exact   # npm
+cd ~/.dsh/profiles/web && pnpm add @boyingliu01/dsh-plugin-xp-gate@<version> --save-exact   # pnpm
+```
+
+DSH profile 的 `package.json` 里有 `link:` 协议依赖（本机是 `llmveto-session-header`），
+**`npm install` 会直接报 `EUNSUPPORTEDPROTOCOL` 并退出**，看起来像「升级失败」，实际是
+选错了包管理器——该 profile 用 `pnpm-lock.yaml`。2026-12-09 实测：`npm` 失败后
+`pnpm add … --save-exact` 十秒完成，`node_modules` 里**实装版本立刻变成 0.41.108**。
+
+**`verify` 的 `dsh plugin loaded` 回答的是较弱的问题**——进程**是否可能**加载了磁盘文件：
+
+| 插件 mtime vs 进程启动 | HMR | 判定 | 状态 |
+|---|---|---|---|
+| 早于启动 | — | `loaded` | PASS |
+| 晚于启动 | 启用 | `hot-swappable` | **WARN**（不保证已加载，需人工确认） |
+| 晚于启动 | 未启用 | `stale-needs-restart` | FAIL |
+| 时间戳缺失 | — | `unknown` | WARN |
+
+进程启动时间取 `/proc/<pid>/stat` 第 22 字段 + `/proc/stat` 的 `btime`；
+**`/proc/<pid>` 目录的 mtime 不是启动时间**（实测差 1.5 小时，曾导致过错判）。
 
 `verify.mjs` 覆盖 0–5 与 6 的静态部分。**真实提交**和 **delphi 冒烟**必须人工做一次，
 因为它们会产生副作用（提交、外部模型调用），脚本不代劳。
@@ -146,7 +205,8 @@ Windows 下若 `node` 不在 PATH，用 `"/c/Program Files/nodejs/node.exe"` 加
 
 `verify.mjs` 的每个判据都是读文件、比哈希——它一次 `spawnSync` 都没有。所以它能在门禁
 已经悄悄失效的机器上报告「12 个 skill × 5 个 agent 全部一致」。这不是假设：
-上游 `xp-gate#732` 让 Gate 3/4 对 `.mjs` 报 PASS/SKIP 却一个文件都没检查。
+上游 `xp-gate#732`（`mjs` 不在扩展名列表里）就让 Gate 3/4 对 `.mjs` 报 PASS/SKIP
+却一个文件都没检查；该缺陷在 0.41.108 已修，但「装齐 ≠ 有效」这个判据照旧成立。
 
 `audit.mjs` 补的是这一层：**建临时 git 仓库、种一个门禁该拦的缺陷、要求门禁自己说出来**，
 并且同一条门禁在干净树上必须不拦（对照组）。只有对照组与实验组分开，才能证明这个「拦住」有意义。
@@ -157,7 +217,7 @@ Windows 下若 `node` 不在 PATH，用 `"/c/Program Files/nodejs/node.exe"` 加
 |---|---|---|
 | 1 静态 | 磁盘一致性（版本、hooks、skill 副本、插件） | `verify.mjs --quick --json` |
 | 2 灰盒 | 门禁是否真的拦住注入的缺陷 | `xp-gate check <id>`，实验组 + 对照组 |
-| 3 盲区 | xp-gate 扩展名列表看不见的 `.mjs`/`.cjs` | `hp-gate.mjs`（见下） |
+| 3 盲区/存量 | 全量扫描 `.mjs`/`.cjs`（不依赖变更集）；0.41.108 起扩展名盲区已由上游修好，故为第二意见 | `hp-gate.mjs`（见下） |
 
 ```bash
 node scripts/audit.mjs          # 三层一起
@@ -177,28 +237,47 @@ node scripts/audit.mjs --static # 只查磁盘一致性（等同 verify --quick�
 与代码好坏无关。把它当 FAILED 会让人以为「门禁坏了」，当 PASS 则是撒谎。
 Gate 2 不阻塞构建，代价只是重复代码这条信号缺失。
 
-### `hp-gate.mjs`：xp-gate 自己测不了的那一层
+### `hp-gate.mjs`：不依赖变更集的第二意见
 
-根因是 xp-gate 的两个正则（`gates/common.ts`）：
+**先读这一条**：这个技能长期写着「Gate 3 看不见 `.mjs`」。**这条已不成立**——上游
+`xp-gate#732`（"Gates 3, 4, 9 and 10 skip .mjs/.cjs/.mts/.cts files entirely"）在
+0.41.108 修复，2026-12-09 在本机复核过。**如果读到的是旧副本，先对照 `VERSION` 再下结论。**
+
+下面是历史沿革，只在解释「为什么 `hp-gate.mjs` 还留着」时有用。0.41.91 及更早，
+xp-gate 的两个正则（`gates/common.ts`）是：
 
 ```ts
 const LIZARD_EXTENSIONS  = /\.(ts|tsx|js|jsx|py|go|java|swift|cpp|c|hpp|h|m|mm|kt|cs)$/;
 const SEMGREP_EXTENSIONS = /* 同上形状 */
 ```
 
-**两个都没有 `mjs`/`cjs`。** 实测对照：同一段 CCN 22 的代码，叫 `src/a.js` 时 Gate 3
-输出「Checking complexity for source files… PASSED」；改名成 `src/a.mjs` 后立刻变成
-「⏭️ SKIPPED – Complexity (no source files to check)」——没有任何函数被量过。
+**两个都没有 `mjs`/`cjs`**（当时的上游缺陷，即 #732，2026-11-23 已 closed）。实测对照：同一段
+代码，叫 `src/a.js` 时 Gate 3 会真的用 lizard 量出 CCN 8 并拦下提交；改名成 `src/a.mjs`
+后同一棵树直接 `⏭️ SKIPPED – Complexity (no source files to check)`——没有任何函数被量过。
 本项目是纯 ESM，所以在 Gate 3 眼里整棵树不存在。
 
+0.41.108 的正则已改成 `mjs|cjs|mts|cts` 打头，部署的钩子 `lib/file-classifier.sh` 里
+`XP_GATE_JS_TS_EXTS='mjs|cjs|mts|cts|js|jsx|ts|tsx'` 与之同步。**2026-12-09 实测**：
+CCN 8 写进 `src/ax.mjs` 的提交被拦，同文件改名 `.js` 同样被拦（两个都是 Gate 3 报的
+`!!!! Warnings (cyclomatic_complexity > 5 …)`），对照组（无害 `.js` 改动）Gate 3 干净通过。
+
 `hp-gate.mjs` 用同一个阈值（CCN > 5，与 `gates/gate-3.ts` 的 `CCN_THRESHOLD` 一致）
-对 `.mjs`/`.cjs` 跑 lizard，并额外 `node --check` 每个文件（Gate 1 同样漏 `.mjs`）：
+对 `.mjs`/`.cjs` 跑 lizard，并额外 `node --check` 每个文件；它现在是**第二意见**，
+不再是唯一一道。它**仍有保留理由**，与 #732 是否修复无关：它扫的是**全量**，
+不看变更集，所以能发现「这一行是别人早就提交进去的、从来没被量过」的存量超标——
+Gate 3 按变更集抽查，碰不到这种。Gate 1 是否覆盖 `.mjs` 未单独核实，因此
+`node --check` 那一步也保留（单文件 30 ms 级，代价可以忽略）：
 
 ```bash
 node scripts/hp-gate.mjs           # 生产脚本 + 测试一起量
 node scripts/hp-gate.mjs --ccn 8   # 换阈值
 node scripts/hp-gate.mjs --json    # 给 audit 用
 ```
+
+**补偿不会自己退休，所以有测试盯着上游。** `scripts/lib/regressions.mjs` 把「还在补偿的
+上游缺陷」列成表，每行带一个 `lister`：它读**活装的** `gates/common.ts`，回答「这个洞还在吗」。
+`tests/regressions.test.mjs` 在上游修好后变红，提醒删掉本节和 `hp-gate`——2026-12-09 之前
+这段文字一直说门禁看不见 `.mjs`，而实际 0.41.108 早就修了，是测试把这个陈旧结论挖出来的。
 
 **「扫到 0 个函数」按扫描失败处理，不是按干净处理。** 这是踩过的坑：第一版漏了 `--csv`，
 lizard 什么都不输出，脚本对一棵含 CCN 22 函数的树报了 PASS；第二版加了 `--csv` 但读错列

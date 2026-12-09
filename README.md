@@ -54,7 +54,7 @@ node scripts/verify.mjs                # 验收，FAIL 时退出码 1
 ## 审计：门禁到底还拦不拦
 
 ```bash
-node scripts/audit.mjs            # 三层：磁盘一致性 + 门禁真实拦截 + xp-gate 看不见的 .mjs
+node scripts/audit.mjs            # 三层：磁盘一致性 + 门禁真实拦截 + 全量 .mjs 存量扫描
 node scripts/audit.mjs --gates    # 只跑灰盒拦截测试
 node scripts/audit.mjs --static   # 只查磁盘一致性（等同 verify --quick）
 ```
@@ -85,13 +85,18 @@ node scripts/audit.mjs --static   # 只查磁盘一致性（等同 verify --quic
 把它算成 FAILED 会让人以为门禁坏了，算成 PASS 是撒谎；`UNMEASURABLE` 才是它的真实身份。
 Gate 2 不阻塞构建，代价只是重复代码这条信号缺失。
 
-### 第三层：xp-gate 自己测不了的东西
+### 第三层：不依赖变更集的全量扫描
 
-上游 `gates/common.ts` 里 `LIZARD_EXTENSIONS` 和 `SEMGREP_EXTENSIONS` 都是
-`/\.(ts|tsx|js|jsx|py|go|java|swift|cpp|c|hpp|h|m|mm|kt|cs)$/`——**两个都没有 `mjs`/`cjs`**。
-实测：同一段 CCN 22 的代码，叫 `src/a.js` 时 Gate 3 输出「PASSED」，改名成 `src/a.mjs` 立刻变成
-「⏭️ SKIPPED – Complexity (no source files to check)」，一个函数都没量。本项目是纯 ESM，
-所以在 Gate 3 眼里整棵树不存在。
+**历史沿革，不是现状。** 0.41.91 及更早时，上游 `gates/common.ts` 里 `LIZARD_EXTENSIONS`
+和 `SEMGREP_EXTENSIONS` 都是 `/\.(ts|tsx|js|jsx|...)$/`——**两个都没有 `mjs`/`cjs`**
+（上游 `xp-gate#732`）。当时实测：同一段 CCN 22 的代码，叫 `src/a.js` 时 Gate 3 输出
+「PASSED」，改名成 `src/a.mjs` 立刻变成「⏭️ SKIPPED – Complexity (no source files to check)」，
+一个函数都没量。
+
+**#732 已在 xp-gate 0.41.108 修复**，当前安装的正则含 `mjs|cjs|mts|cts`，本机 2026-12-09
+复核过；`tests/regressions.test.mjs` 会读活装的 `gates/common.ts`，上游若再退回就变红。
+`hp-gate.mjs` 因此降级为**第二意见**，但仍有保留理由：它扫**全量**，不看变更集，
+能发现早先提交、从未被量过的存量超标。
 
 ```bash
 node scripts/hp-gate.mjs           # 对 .mjs/.cjs 跑 lizard，阈值同 Gate 3（CCN > 5）

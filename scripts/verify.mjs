@@ -2,11 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  HOME, packageDir, runNpm, xpJson, gitConfig, XP_GATE_SLOW_OP_TIMEOUT_MS,
+  HOME, packageDir, xpJson, gitConfig, XP_GATE_SLOW_OP_TIMEOUT_MS,
 } from './lib/proc.mjs';
 import { discoverSkillRoots, nativeDelphiAgents, agentInstalled } from './lib/agents.mjs';
 import { planSkillCopies, summarizeRows } from './lib/skills.mjs';
 import { toolReport, cmpVersion } from './lib/tools.mjs';
+import { npmLatestOfficialDetail, npmLatestDetail } from './lib/probes.mjs';
+import { pluginVerdict as decidePlugin } from './lib/pluginverdict.mjs';
+import { readRuntimeState, isHmrEnabled, pluginLoadVerdict, loadStatus } from './lib/pluginload.mjs';
 import { readJson, isDir, isFile } from './lib/util.mjs';
 import { delphiSeats, seatModel, distinctModels } from './lib/delphi.mjs';
 import { section, table, note } from './lib/report.mjs';
@@ -29,10 +32,43 @@ if (!pkg || !version) {
 }
 
 if (!quick && version) {
-  const latest = String(runNpm(['view', '@boyingliu01/xp-gate', 'version'], { timeout: 60000 }).stdout || '').trim();
-  if (!latest) add('registry latest', 'WARN', '无法查询 npm registry（离线？）');
-  else if (cmpVersion(version, latest) < 0) add('registry latest', 'FAIL', `已安装 ${version}，latest ${latest}`);
-  else add('registry latest', 'PASS', `已安装 ${version} = latest ${latest}`);
+  const configured = npmLatestDetail('@boyingliu01/xp-gate');
+  // Ask the official registry too: the configured registry may be a mirror that
+  // has not synced the newest release yet, and "mirror latest" is not "latest".
+  const officialResult = npmLatestOfficialDetail('@boyingliu01/xp-gate');
+  const official = officialResult.version;
+  const latest = official || configured.version;
+  if (official && cmpVersion(version, official) < 0) {
+    const mirrorNote = configured.version && cmpVersion(configured.version, official) < 0
+      ? `；配置的镜像/源只到 ${configured.version}（已滞后，改用官方源或 npm view --registry 复核）`
+      : '';
+    add('registry latest', 'FAIL', `已安装 ${version}，官方源 latest ${official}${mirrorNote}`);
+  } else if (!latest) {
+    // A timeout is NOT evidence of being current: say so in those words, or the
+    // next reader treats this WARN as "nothing to do". Naming the actual failure
+    // (timeout vs E404 vs reset) is the difference between a debuggable report
+    // and a dead end -- both lookups are reported when both failed.
+    const why = [officialResult.error && `官方源: ${officialResult.error}`,
+      configured.error && `配置源: ${configured.error}`].filter(Boolean).join('；');
+    add('registry latest', 'WARN',
+      `版本比对未完成（${why || '原因未知'}）。这不代表已是最新，请重跑或手工复核`);
+  } else if (cmpVersion(version, latest) < 0) {
+    add('registry latest', 'FAIL', `已安装 ${version}，latest ${latest}`);
+  } else if (cmpVersion(latest, version) < 0) {
+    // Installed is AHEAD of the newest release. That is a local build, an
+    // unpublished branch, or a yanked release -- it is not a reason to
+    // downgrade, so it passes, but saying "PASS" alone would hide that the
+    // package is not a public release.
+    add('registry latest', 'PASS',
+      `已安装 ${version} 领先于 latest ${latest}（本地构建/未发布版本，非降级目标）`);
+  } else if (official && configured.version && cmpVersion(configured.version, official) < 0) {
+    // The configured source answers PASS but is behind the real release.
+    add('registry latest', 'WARN',
+      `已安装 ${version} = 配置源 latest ${configured.version}，但官方源已到 ${official}；此 PASS 未覆盖官方源`);
+  } else {
+    const source = official ? '官方源' : '配置源';
+    add('registry latest', 'PASS', `已安装 ${version} = ${source} latest ${latest}`);
+  }
 }
 
 const cfgDir = path.join(HOME, '.config', 'xp-gate');
@@ -126,21 +162,28 @@ if (!pkg) {
 } else if (roots.length === 0) {
   add('skills parity', 'FAIL', '没有判定为活的 agent skills 根');
 } else {
-  const { names, rows } = planSkillCopies(pkg, roots);
+  // A source checkout is not an install: its skills legitimately differ from the
+  // published package (unreleased edits, unpackaged tests). Comparing it
+  // byte-for-byte made parity unsatisfiable -- it only passed while the
+  // developer had nothing uncommitted. See `isSourceCheckout` in agents.mjs.
+  const parityRoots = roots.filter((r) => !r.sourceCheckout);
+  const sourceRoots = roots.filter((r) => r.sourceCheckout);
+  const { names, rows } = planSkillCopies(pkg, parityRoots);
   const summary = summarizeRows(rows);
   const bad = [...summary.entries()].filter(([, s]) => s.drift || s.missing);
   // `extra` is not damage: every shipped file matched, the copy simply carries
-  // files the package does not ship. ~/xp-gate/skills is a source checkout that
-  // legitimately keeps its own __tests__/, and calling that FAIL left verify
-  // permanently red on a correct install. Reported so it stays visible.
+  // files the package does not ship.
   const extraneous = rows.filter((r) => r.state === 'extra');
+  const excluded = sourceRoots.length
+    ? `（已排除源码仓库: ${sourceRoots.map((r) => r.dir).join(', ')}）`
+    : '';
   if (bad.length) {
     add('skills parity', 'FAIL', `${bad.map(([a, s]) => `${a}(drift=${s.drift},missing=${s.missing})`).join('; ')}`);
   } else if (extraneous.length) {
     const detail = extraneous.map((r) => `${r.agent}/${r.name}: ${r.extra.join(', ')}`).join('; ');
-    add('skills parity', 'WARN', `${names.length} skills × ${roots.length} agents 内容一致，但副本多了包内没有的文件: ${detail}`);
+    add('skills parity', 'WARN', `${names.length} skills × ${parityRoots.length} agents 内容一致，但副本多了包内没有的文件: ${detail}${excluded}`);
   } else {
-    add('skills parity', 'PASS', `${names.length} skills × ${roots.length} agents 全部一致`);
+    add('skills parity', 'PASS', `${names.length} skills × ${parityRoots.length} agents 全部一致${excluded}`);
   }
 
   const selfMissing = roots.filter((r) => !isFile(path.join(r.dir, 'reinstall-xp-gate', 'SKILL.md')));
@@ -156,9 +199,30 @@ if (deadRoots.length) {
 
 const opencodeRoot = roots.find((r) => r.dir === path.join(HOME, '.config', 'opencode', 'skills'));
 const opencodePkg = path.join(HOME, '.config', 'opencode', 'node_modules', '@boyingliu01', 'opencode-plugin', 'package.json');
+
+/**
+ * Verdict for one agent plugin against ITS OWN latest release.
+ *
+ * These used to be compared against the xp-gate CLI version, which only worked
+ * while the package versions happened to march in lockstep. Measured
+ * 2026-12-01: CLI was 0.41.10 while both plugins were 0.41.51, so the equality
+ * check reported two FAILs on a perfectly current install. The plugins do not
+ * even depend on the CLI package (their `dependencies` is empty; they peer-dep
+ * on the DSH runtime), so their version numbers are independent by design.
+ *
+ * The question worth asking is "is this plugin behind its own newest release",
+ * not "does it equal an unrelated package's version".
+ */
+/** Compare against the plugin's OWN latest release -- see lib/pluginverdict.mjs. */
+function pluginVerdict(label, installed, pkgName) {
+  const looked = quick ? { version: '', error: '' } : npmLatestDetail(pkgName);
+  return decidePlugin({ label, installed, latest: looked.version, pkgName, lookupError: looked.error });
+}
+
 if (isFile(opencodePkg)) {
   const v = readJson(opencodePkg)?.version || '';
-  add('opencode plugin', v === version ? 'PASS' : 'FAIL', `plugin ${v || '?'} vs cli ${version}`);
+  const { status, detail } = pluginVerdict('plugin', v, '@boyingliu01/opencode-plugin');
+  add('opencode plugin', status, `${detail}; cli ${version}`);
 } else if (opencodeRoot) {
   add('opencode plugin', 'WARN', `未安装 ${opencodePkg}（该 agent 的插件能力不可用）`);
 } else {
@@ -171,13 +235,42 @@ if (isDir(dshBase)) {
   for (const entry of fs.readdirSync(dshBase, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const file = path.join(dshBase, entry.name, 'node_modules', '@boyingliu01', 'dsh-plugin-xp-gate', 'package.json');
-    if (isFile(file)) dshHits.push({ profile: entry.name, version: readJson(file)?.version || '' });
+    if (isFile(file)) dshHits.push({ profile: entry.name, version: readJson(file)?.version || '', file });
   }
 }
 if (!dshHits.length) add('dsh plugin', 'SKIP', '未检测到 DSH profile 插件');
 else {
-  const bad = dshHits.filter((h) => h.version !== version);
-  add('dsh plugin', bad.length ? 'FAIL' : 'PASS', dshHits.map((h) => `${h.profile}=${h.version}`).join(', ') + ` vs cli ${version}`);
+  const looked = quick ? { version: '', error: '' } : npmLatestDetail('@boyingliu01/dsh-plugin-xp-gate');
+  const latest = looked.version;
+  const stale = dshHits.filter((h) => latest && cmpVersion(h.version, latest) < 0);
+  const listed = dshHits.map((h) => `${h.profile}=${h.version}`).join(', ');
+  if (!latest) {
+    add('dsh plugin', 'WARN',
+      `${listed}；无法确认最新版，未完成比对${looked.error ? `（${looked.error}）` : ''}`);
+  } else if (stale.length) {
+    add('dsh plugin', 'FAIL', `${listed}；落后于 latest ${latest}`);
+  } else {
+    add('dsh plugin', 'PASS', `${listed} (latest ${latest}); cli ${version}`);
+  }
+
+  // Whether the RUNNING process picked the install up. There is no API for the
+  // live version, so this compares when the plugin was written against when the
+  // process started -- see lib/pluginload.mjs for what that can and cannot prove.
+  const runtime = readRuntimeState({ home: HOME, readFileSync: fs.readFileSync });
+  if (runtime.pid) {
+    const pluginMtime = Math.max(...dshHits.map((h) => {
+      try { return fs.statSync(h.file).mtimeMs; } catch { return 0; }
+    }));
+    const load = pluginLoadVerdict({
+      startedAt: runtime.startedAt,
+      pluginMtime,
+      hmrEnabled: isHmrEnabled(runtime),
+    });
+    add('dsh plugin loaded', loadStatus(load.verdict),
+      `pid ${runtime.pid}: ${load.detail}`);
+  } else {
+    add('dsh plugin loaded', 'SKIP', '未找到 ~/.dsh/web.pid —— 当前不是 DSH web 会话');
+  }
 }
 
 if (quick) {

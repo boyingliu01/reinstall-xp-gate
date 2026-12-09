@@ -50,7 +50,23 @@ test('npmLatest returns empty when npm exits non-zero', () => {
 test('npmLatest asks npm for the bare version, not the full packument', () => {
   const calls = [];
   npmLatest('jscpd', (args) => { calls.push(args); return ok('5.4.3'); });
-  assert.deepEqual(calls[0], ['view', 'jscpd', 'version']);
+  // `--prefer-online` is required (see the stale-cache case below); it does not
+  // widen the response -- the intent is still "version only, not the packument".
+  assert.deepEqual(calls[0], ['view', 'jscpd', 'version', '--prefer-online']);
+  assert.ok(!calls[0].includes('versions'), 'must not request the full packument');
+  assert.ok(!calls[0].includes('time'), 'must not request the publish timeline');
+});
+
+test('npmLatest bypasses the local cache so a stale answer cannot masquerade as current', () => {
+  // Measured twice on 2026-11-27: 0.39.0 then 0.39.1 were published, `npm view
+  // ... version` kept answering the previous version, and the release was
+  // written off as "not published yet". `npm cache clean --force` flipped the
+  // same command to the new version; the registry JSON agreed with the cleaned
+  // cache. A version probe that trusts the cache is wrong in BOTH directions
+  // ("already latest" and "update available"), so the flag is not optional.
+  const calls = [];
+  npmLatest('jscpd', (args) => { calls.push(args); return ok('5.4.3'); });
+  assert.ok(calls[0].includes('--prefer-online'), `npm view must bypass the cache, got: ${calls[0].join(' ')}`);
 });
 
 // ── pythonBin ────────────────────────────────────────────────────────────────

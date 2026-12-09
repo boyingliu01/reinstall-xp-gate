@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -275,4 +276,34 @@ test('sweepLegacySelfCopy never touches the current name', (t) => {
 
   assert.equal(sweepLegacySelfCopy(root), 0);
   assert.equal(fs.existsSync(current), true);
+});
+
+/**
+ * Regression: reinstall crashed BETWEEN uninstall and install on 2026-12-04.
+ *
+ * The residue set is scanned before `uninstall --purge`, which then deletes the
+ * same skill copies; the later backup step hit `ENOENT lstat` and aborted the
+ * run, leaving the CLI present but config purged and skills half-removed.
+ * A path that is already gone has nothing to back up or delete.
+ */
+
+test('backupThenRemove skips a path that no longer exists instead of throwing', () => {
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'residue-gone-'));
+  try {
+    const missing = path.join(runDir, 'never-existed');
+    assert.doesNotThrow(() => backupThenRemove(missing, runDir, 'x'), 'a vanished target must not abort the reinstall');
+    assert.equal(backupThenRemove(missing, runDir, 'x'), false, 'nothing was backed up');
+  } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
+});
+
+test('backupThenRemove still backs up and removes a real directory', () => {
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'residue-real-'));
+  try {
+    const target = path.join(runDir, 'skill');
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(path.join(target, 'SKILL.md'), 'name: demo\n');
+    assert.equal(backupThenRemove(target, runDir, 'skills/demo'), true);
+    assert.equal(fs.existsSync(target), false, 'the original is removed');
+    assert.ok(fs.existsSync(path.join(runDir, 'residue', 'skills', 'demo', 'SKILL.md')), 'the copy survives');
+  } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
 });

@@ -151,4 +151,11 @@ export const MUTATIONS = [
     to: "    .filter((d) => d.isDirectory())",
     breaks: "an operator's own directory under the backup root is deleted without warning",
   },
+  {
+    name: 'regression probe inverts its verdict',
+    file: 'scripts/lib/regressions.mjs',
+    from: '  return !exts.some((ext) => gatePattern.test(`a.${ext}`));',
+    to: '  return exts.some((ext) => gatePattern.test(`a.${ext}`));',
+    breaks: 'a fixed upstream #732 is reported as still broken, and a live blind spot as fixed',
+  },
 ];

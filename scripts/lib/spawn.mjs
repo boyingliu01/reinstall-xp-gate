@@ -54,9 +54,29 @@ const REGISTRY_PATH_KEYS = [
  * 内部用 `node` 兜底，缺了它就会报 "'node' is not recognized"。所以 node 所在
  * 目录必须排在第一位。
  */
+/**
+ * The node directory leads ONLY where that is the fix it was written for.
+ *
+ * Prepending it unconditionally looks necessary on Windows (npm .cmd shims call
+ * bare `node`), but it silently reorders resolution everywhere: on Linux
+ * `process.execPath` is `/usr/bin/node`, so `/usr/bin` jumped to the front of
+ * `PATH`. Measured: a tool installed in an earlier `PATH` entry (jq 1.8.2 in
+ * `~/.local/bin`) kept resolving to the stale `/usr/bin/jq` (1.6), so the tool
+ * report said "outdated" while the shell said current -- and `upgradeTool`
+ * would have re-run a no-op upgrade forever. The `which`-based probe reported
+ * the same wrong binary, so this was not a display bug.
+ *
+ * On POSIX `sh` already resolves bare names from `PATH`, and node is reachable
+ * by construction, so the leading entry is pure harm there.
+ */
+function pathPrefixes() {
+  if (process.platform !== 'win32') return [];
+  return [path.dirname(process.execPath)];
+}
+
 export function effectivePath() {
   if (cachedPath) return cachedPath;
-  const parts = [path.dirname(process.execPath), ...(process.env.PATH || '').split(path.delimiter)];
+  const parts = [...pathPrefixes(), ...(process.env.PATH || '').split(path.delimiter)];
   if (process.platform === 'win32') {
     for (const key of REGISTRY_PATH_KEYS) parts.push(...expandRegistryPath(readRegPath(key)));
   }

@@ -4,6 +4,67 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.0.4] - 2026-12-09
+
+> **进入仓库的方式（补记）**：2.0.3 与 2.0.4 是先在安装副本
+> `~/.local/share/xp-gate/skills/reinstall-xp-gate` 上写好并验证的，**从未提交到 git**。
+> 本条目之后由 `2.0.4` 的工作树整体并入仓库（`origin/main` 当时仍停在 2.0.2），
+> 因此这两个版本的历史在 git 里是**一个提交**，不是两个。工作树内容与当时实际安装
+> 并跑通 303 条测试的那棵树逐字节一致（`diff -r` 校验）。
+
+### Fixed
+
+- **The live upstream check only worked from the canonical copy.** 2.0.3 found
+  `gates/common.ts` by climbing three directories from its own location, which is
+  right for `~/.local/share/xp-gate/skills` and wrong for every agent copy
+  (`~/.config/opencode/skills`, `~/.qoder/skills`, …): there the climb lands in
+  `~/.config/.npm-global` and the check measures nothing. Caught by running the
+  test from the OpenCode copy -- 6 pass, 1 fail -- before it shipped. The path now
+  comes from `packageDir()` in `lib/xp-cli.mjs`, and the "something to read"
+  guard asserts the path it got instead of skipping, so `could not look` can no
+  longer be spelled the same as `fixed`. All 7 roots verified at 8/8.
+
+### Added
+
+- `~/.local/share/xp-gate/bin/delphi-plugin-version.mjs`, reachable as
+  `delphi-review --self-report`: the installed plugin version, the directory it
+  lives in, the running `dsh web` start time, and the verdict implied by the two.
+  It deliberately does **not** claim a live version: the only authoritative
+  evidence is the `plugin: X.Y.Z` line `delphi-review` prints, which costs a real
+  model call. On this box the last app `runCli` finished on 2026-12-04, so the
+  0.41.108 upgrade needs a restart -- the same conclusion the app's own boot path
+  reaches from the other direction.
+
+## [2.0.3] - 2026-12-09
+
+### Fixed
+
+- **The skill described a gate blind spot that had already been fixed.** SKILL.md
+  said Gates 3/4/9/10 cannot see `.mjs`/`.cjs` and that a pure-ESM project is
+  therefore invisible to Gate 3. Measured on this box: xp-gate 0.41.91 still had
+  `xp-gate#732`, and 0.41.108 (= npm latest) lists `mjs|cjs|mts|cts` first in
+  `LIZARD_EXTENSIONS`, with the deployed `hooks/lib/file-classifier.sh` carrying
+  the same list. The gates were tested directly -- CCN 8 in `src/ax.mjs` blocked,
+  the same file renamed `.js` blocked, a clean control tree passing Gate 3 -- so
+  the paragraph would have sent the next maintainer hunting a hole that is gone.
+
+### Added
+
+- **`scripts/lib/regressions.mjs`: a table of the upstream defects still being
+  compensated for, each with a lister that reads the live install** and answers
+  "is it still broken". `tests/regressions.test.mjs` fails when the answer is no,
+  so a compensation cannot outlive its defect and keep reading as coverage.
+  `hp-gate.mjs` stays as a second opinion, no longer the only one.
+- One mutation (`regression probe inverts its verdict`), verified to be caught:
+  the table now has 20 mutations and all 20 are killed.
+
+### Changed
+
+- **SKILL.md now records which package manager each plugin upgrade needs.** The
+  DSH profile depends on a `link:` protocol package, so `npm install` there exits
+  with `EUNSUPPORTEDPROTOCOL` while `pnpm add --save-exact` succeeds in seconds.
+  The failure looks like a broken upgrade and is really the wrong tool.
+
 ## [2.0.2] - 2026-11-24
 
 ### Fixed

@@ -207,11 +207,45 @@ function looksLikeSkillRoot(dir) {
   return isDir(dir);
 }
 
+/**
+ * Is this skill root the xp-gate SOURCE REPOSITORY rather than an install?
+ *
+ * Measured 2026-12-01 and again 2026-12-04: `~/xp-gate/skills` looked live
+ * ("active 0d ago") and was compared byte-for-byte against the published
+ * package, so `verify` reported `skills parity xp gate(drift=3)` on a perfectly
+ * healthy install. The drift was the checkout's own unreleased edits
+ * (`AGENTS.md` rewrites, an unpackaged `__tests__/`) -- evidence that the source
+ * is AHEAD of the release, not that an install is broken.
+ *
+ * Treating a working tree as an install makes parity unsatisfiable: it would
+ * only pass while the developer has nothing uncommitted. The root is still
+ * discovered and still gets skills distributed to it; it just does not vote in
+ * the parity tally.
+ *
+ * Detection is deliberately narrow: a `.git` beside the root AND a
+ * `package.json` naming the package this skill verifies.
+ */
+/** Exported for tests: a wrong answer here makes parity permanently red. */
+export function isSourceCheckout(skillRoot) {
+  const repo = path.dirname(skillRoot);
+  if (!isDir(path.join(repo, '.git'))) return false;
+  try {
+    // The source repo's own package.json is named `xp-gate`; the published
+    // package is `@boyingliu01/xp-gate`. Accept either rather than pinning the
+    // one string that happened to be in front of me -- the first version of this
+    // check matched only the scoped name and silently found nothing.
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+    return /^(?:@boyingliu01\/)?xp-gate$/i.test(String(pkg.name || ''));
+  } catch {
+    return false;
+  }
+}
+
 function describeRoot(dir, liveDays) {
   const abs = path.resolve(dir);
   if (BACKUP_RE.test(abs) || SKIP_RE.test(abs) || !looksLikeSkillRoot(abs)) return null;
   const entry = { agent: labelFor(abs), dir: abs, official: isOfficialSkillRoot(abs) };
-  return { abs, root: { ...entry, ...probeLiveness(entry, liveDays) } };
+  return { abs, root: { ...entry, sourceCheckout: isSourceCheckout(abs), ...probeLiveness(entry, liveDays) } };
 }
 
 /** Qoder 原生 Delphi agent（external-only 下应为 0）。 */

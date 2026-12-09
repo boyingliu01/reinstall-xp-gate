@@ -19,10 +19,22 @@ test('effectivePath is non-empty, deduplicated and contains the node dir', () =>
   const parts = effectivePath().split(path.delimiter).filter(Boolean);
 
   assert.ok(parts.length > 0);
-  // The node directory must lead, otherwise npm .cmd shims cannot find node when
-  // launched from Git Bash where `node` is absent from Windows PATH.
-  assert.equal(parts[0], path.dirname(process.execPath));
+  assert.ok(parts.includes(path.dirname(process.execPath)), 'node dir must be reachable');
   assert.equal(new Set(parts).size, parts.length);
+});
+
+test('effectivePath keeps the caller PATH order on POSIX', () => {
+  // Prepending the node dir unconditionally put /usr/bin first on Linux, so a tool
+  // installed earlier in PATH was shadowed by a stale /usr/bin copy: jq resolved
+  // to 1.6 while `~/.local/bin/jq` was 1.8.2, and the report called it outdated.
+  // Only Windows needs the prefix (npm .cmd shims call bare `node`).
+  const first = effectivePath().split(path.delimiter).filter(Boolean)[0];
+  if (process.platform === 'win32') {
+    assert.equal(first, path.dirname(process.execPath));
+    return;
+  }
+  const expected = (process.env.PATH || '').split(path.delimiter).filter(Boolean)[0];
+  assert.equal(first, expected, 'the caller PATH order must not be rewritten on POSIX');
 });
 
 test('effectivePath is cached and returns the identical string', () => {

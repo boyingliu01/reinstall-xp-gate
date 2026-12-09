@@ -15,11 +15,24 @@ const XP_GATE_MARKER = /xp-gate/i;
  * 东西能拦住，而这里每个分支都在删用户文件。
  */
 export function backupThenRemove(abs, runDir, label, isFileEntry = false) {
+  // The target may already be gone by the time we get here.
+  //
+  // Measured 2026-12-04: `reinstall --apply` scanned the residue set, then ran
+  // `uninstall --purge`, which deleted the same skill copies; the backup step
+  // then crashed with `ENOENT lstat ~/.claude/skills/admin-template-guidelines`
+  // and aborted the whole reinstall BETWEEN uninstall and install -- leaving the
+  // CLI present but the config purged and skills half-removed.
+  //
+  // Nothing is left to back up or delete in that case, so the correct action is
+  // to skip, not to throw. The caller still logs the count it *attempted*.
+  if (!fs.existsSync(abs)) return false;
+
   const dest = path.join(runDir, 'residue', label);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   if (isFileEntry) fs.copyFileSync(abs, dest);
   else fs.cpSync(abs, dest, { recursive: true, force: true });
   rmrf(abs);
+  return true;
 }
 
 /** 目录内任意文件含 xp-gate 标记才算我们的产物，避免误删同名的用户目录。 */
