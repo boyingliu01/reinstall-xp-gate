@@ -6,9 +6,13 @@ import { relToHome, agentHomeFor, labelFor, isOfficialSkillRoot } from './agent-
 
 /** 桌面/IDE 安装目录：存在即说明 agent 还在用（配置目录卸载后常残留）。 */
 const APP_PROBES = {
-  Qoder: ['AppData/Local/Programs/Qoder', 'AppData/Local/Qoder'],
+  // WSL/Linux. The Windows lists below cannot match here (HOME has no
+  // AppData/), so a Linux-only agent needed its own row or it could only be
+  // judged live by a config-directory mtime -- the self-proving signal that
+  // issue #4 was about.
+  Qoder: ['AppData/Local/Programs/Qoder', 'AppData/Local/Qoder', '.qoder/entry'],
   'Qoder CN': ['AppData/Local/Qoder CN'],
-  Trae: ['AppData/Local/Programs/Trae'],
+  Trae: ['AppData/Local/Programs/Trae', '.trae/cli', '.local/share/traecli'],
   'Trae CN': ['AppData/Local/Programs/Trae CN', 'AppData/Local/Programs/TRAE SOLO CN'],
   WorkBuddy: ['AppData/Local/WorkBuddy', 'AppData/Local/@genieworkbuddy-desktop-updater'],
   CodeBuddy: ['AppData/Local/CodeBuddyExtension'],
@@ -25,6 +29,8 @@ const CLI_PROBES = {
   DSH: 'dsh',
   DWS: 'dws',
   Pi: 'pi',
+  Qoder: 'qoder',
+  Trae: 'traecli',
 };
 
 /** 多 agent 共用的技能仓库，不是某个 agent 的配置目录。 */
@@ -111,14 +117,18 @@ function describeIdle(days) {
 
 /**
  * 目录存在 ≠ agent 还在用：卸载后配置目录与 skills/ 会长期残留。
- * 判活按「桌面安装目录 > CLI 可解析 > 配置目录近 N 天有写入」三级证据依次
- * 短路，三级都不成立才判为残留。
+ * 判活按「CLI 可解析 > 桌面安装目录 > 配置目录的近 N 天写入」依次短路。
+ *
+ * CLI 排第一是因为它最直接：能执行，就说明这个 agent 装在这台机器上 —— 这也是
+ * `xp-gate doctor` 自己在这些 agent 上跑的那套入口。配置目录的写入时间排最后，
+ * 并且要求该目录里留有本工具链**之外**的东西（见 `selfWrittenHome`），否则
+ * 安装动作本身就会把自己永久留在「live」里。
  */
 export function probeLiveness(entry, liveDays = 30, homeFor = agentHomeFor) {
   const evidence = [
     () => (SHARED_ROOTS.has(relToHome(entry.dir)) ? 'shared skill store' : ''),
-    () => wrap('app', appEvidence(entry.agent)),
     () => wrap('cli', cliEvidence(entry.agent)),
+    () => wrap('app', appEvidence(entry.agent)),
     () => recency(entry.dir, liveDays, homeFor),
   ];
   for (const probe of evidence) {
@@ -134,13 +144,19 @@ function wrap(kind, value) {
 }
 
 /**
- * Names xp-gate itself writes into an agent home.
+ * Names xp-gate's own toolchain writes into an agent home.
  *
  * `tui.json` is the plugin registration, `skills` is where this skill and the
- * published bundle land. Anything else in the directory was put there by the
- * agent or its user.
+ * published bundle land. `config.toml` is written by the agent's own CLI
+ * installer, but its presence is still evidence of an install, not of use.
+ *
+ * MEASURED 2026-12-09: `~/.claude` held `settings.json` plus `skills/` after
+ * Claude Code was uninstalled, and was reported `active 11d ago` -- so an
+ * installation kept writing a skill copy to a CLI nobody has. `settings.json`
+ * is written by any tool that configures Claude (gstack installs one), so it
+ * says nothing about whether the agent is in use.
  */
-const SELF_WRITTEN = new Set(['tui.json', 'skills']);
+const SELF_WRITTEN = new Set(['tui.json', 'skills', 'settings.json']);
 
 /**
  * True when an agent home contains only files this toolchain wrote.
@@ -277,5 +293,5 @@ export function hookTemplateDirs(roots) {
 // `agent-paths.mjs`; re-exported so `agents.mjs` stays one import for a caller
 // asking about agents.
 export {
-  OFFICIAL_ROOTS, relToHome, labelFor, isOfficialSkillRoot, agentHomeFor,
+  OFFICIAL_ROOTS, INSTALL_ROOTS, relToHome, labelFor, isOfficialSkillRoot, isInstallTarget, agentHomeFor,
 } from './agent-paths.mjs';

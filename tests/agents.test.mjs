@@ -166,3 +166,58 @@ test('agentInstalled reports a CLI that is not on PATH as absent', () => {
   assert.equal(agentInstalled('Generic agents'), false);
   assert.equal(agentInstalled('No Such Agent'), false);
 });
+
+// ---------------------------------------------------------------------------
+// 1 + N: one development tree, N installed copies, and N is a NAMED list.
+//
+// MEASURED 2026-12-09: `install` wrote to every root `discover` called live, so
+// this machine ended up with SEVEN copies of the skill -- four real agents,
+// plus `~/.trae` (real, but only discovered once its CLI probe existed), plus
+// `~/xp-gate/skills` (the upstream source repo), plus
+// `~/.local/share/xp-gate/skills` (a canonical copy no agent loads). Each was a
+// full checkout because the source tree was copied wholesale, `.git` included.
+//
+// These pin the boundary: discovery reports everything, installation writes to
+// the named set only.
+// ---------------------------------------------------------------------------
+
+import { isInstallTarget, INSTALL_ROOTS, relToHome } from '../scripts/lib/agent-paths.mjs';
+
+test('the install set is exactly the agents this machine actually runs', () => {
+  // Named rather than derived, so adding an agent is a deliberate edit instead
+  // of something a directory mtime can trigger.
+  assert.deepEqual([...INSTALL_ROOTS].sort(), [
+    '.claude/skills', '.config/opencode/skills', '.dsh/skills', '.qoder/skills', '.trae/skills',
+  ]);
+});
+
+test('an install target needs BOTH a named path and a live agent', () => {
+  const named = (live) => ({ live, dir: under('.dsh', 'skills') });
+  assert.equal(isInstallTarget(named(true)), true);
+  assert.equal(isInstallTarget(named(false)), false, 'a named root for an uninstalled agent must not be re-created');
+  assert.equal(isInstallTarget({ live: true, dir: under('.some-new-agent', 'skills') }), false,
+    'an unknown agent must not receive a copy just because its directory is recent');
+});
+
+test('the upstream source repo and the canonical copy are never install targets', () => {
+  // Both were being written to: ~/xp-gate/skills is a git repo (its .gitignore
+  // excludes the copy) and ~/.local/share/xp-gate/skills is the canonical
+  // source that existed only to be copied from.
+  for (const dir of [under('xp-gate', 'skills'), under('.local', 'share', 'xp-gate', 'skills')]) {
+    assert.equal(isInstallTarget({ live: true, dir }), false, dir);
+  }
+});
+
+test('a home holding only settings.json is self-written, not a sign of use', () => {
+  // Measured: ~/.claude kept {settings.json, skills/} after Claude Code was
+  // uninstalled and reported `active 11d ago`, so install kept writing a skill
+  // copy to a CLI nobody has. settings.json is written by any tool that
+  // configures Claude (gstack installs one), so it proves nothing about use.
+  const dir = home({ 'settings.json': '{}\n', skills: 'dir' });
+  try {
+    assert.equal(selfWrittenHome(dir), true);
+    assert.equal(probeLiveness({ agent: 'Claude Code', dir: path.join(dir, 'skills') }, 30, () => dir).live, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

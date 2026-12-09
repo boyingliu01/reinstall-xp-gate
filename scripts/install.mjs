@@ -1,35 +1,50 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOME } from './lib/proc.mjs';
 import { discoverSkillRoots, nativeDelphiAgents } from './lib/agents.mjs';
+import { isInstallTarget } from './lib/agent-paths.mjs';
 import { defaultSource, syncSelf } from './lib/selfsync.mjs';
 import { isDir } from './lib/util.mjs';
 import { sweepLegacySelfCopy } from './lib/residue.mjs';
 import { section, table, note } from './lib/report.mjs';
 
+/**
+ * 1+N: one development tree, N installed copies -- and N is a NAMED list.
+ *
+ * MEASURED 2026-12-09: this script used to write to every root that `discover`
+ * called live, which on one machine meant seven copies of the skill: the four
+ * real agents, `~/.trae` (a real agent, but it needed a CLI probe to be judged
+ * live and had none), `~/xp-gate/skills` (the upstream source repo), and
+ * `~/.local/share/xp-gate/skills` (a canonical copy no agent loads). Because the
+ * source tree was copied wholesale -- `.git` included -- each became an
+ * independent checkout frozen on the same commit with the same uncommitted work.
+ *
+ * Copying is now limited to `INSTALL_ROOTS` (see agent-paths.mjs) AND to agents
+ * that actually exist. Everything discovered is still reported, so nothing is
+ * hidden; it is only not written to.
+ *
+ * `--include-all` remains as an explicit override for the case the naming rule
+ * cannot cover: an agent this script does not know about yet.
+ */
 const selfDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const includeAll = args.includes('--include-all');
 const source = defaultSource(selfDir);
-const canonicalRoot = path.join(HOME, '.local', 'share', 'xp-gate', 'skills');
 
 const allRoots = discoverSkillRoots();
-const roots = (includeAll ? allRoots : allRoots.filter((r) => r.live)).map((r) => ({ ...r }));
-if (!roots.some((r) => path.resolve(r.dir) === path.resolve(canonicalRoot))) {
-  roots.push({ agent: 'canonical (installer)', dir: canonicalRoot, official: false, live: true });
-}
-const dead = allRoots.filter((r) => !r.live);
+const targets = allRoots.filter((r) => (includeAll ? r.live : isInstallTarget(r)));
+const skipped = allRoots.filter((r) => !targets.includes(r));
 
 section(`分发 reinstall-xp-gate${dryRun ? '（dry-run）' : ''}`);
 console.log(`  源: ${source}`);
+console.log(`  安装目标: ${targets.length} 个${includeAll ? '（--include-all）' : ''}`);
 if (!isDir(source)) {
   console.error(`  源目录不存在: ${source}`);
   process.exit(1);
 }
 
-const results = syncSelf({ source, roots, dryRun });
+const results = syncSelf({ source, roots: targets.map((r) => ({ ...r })), dryRun });
 table(
   ['agent', 'live', 'state', 'dir'],
   results.map((r) => {
@@ -48,14 +63,20 @@ if (dryRun) {
   // stays in every agent root forever, still looking like a live skill. Swept
   // here, on every root including live ones, because pruneDeadRoots only ever
   // sees agents judged dead.
-  const swept = roots.filter((r) => sweepLegacySelfCopy(r.dir) > 0).map((r) => r.agent);
+  const swept = allRoots.filter((r) => sweepLegacySelfCopy(r.dir) > 0).map((r) => r.agent);
   if (swept.length) note(`已清理旧名副本（xp-gate-reinstall）: ${swept.join(', ')}`);
 }
 
-if (dead.length) {
-  section('已跳过（配置残留，agent 不在了）');
-  table(['agent', 'reason', 'dir'], dead.map((r) => [r.agent, r.reason, r.dir]));
-  note('确认仍是活的但被误判时，加 --include-all 强制分发。');
+if (skipped.length) {
+  section('未分发（不是安装目标）');
+  table(['agent', 'live', 'dir', '原因'], skipped.map((r) => [
+    r.agent,
+    r.live ? 'yes' : 'no',
+    r.dir,
+    r.live ? '不在 INSTALL_ROOTS 名单内' : r.reason || 'agent 不在了',
+  ]));
+  note('确认该 agent 确实要用时，先在 agent-paths.mjs 的 INSTALL_ROOTS 里登记；');
+  note('临时用 --include-all 分发到所有 live 根。');
 }
 
 const natives = nativeDelphiAgents();

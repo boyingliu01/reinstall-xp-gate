@@ -7,6 +7,7 @@ import {
   HOME, packageDir, resetPackageDir, runNpm, xp, gitConfig, XP_GATE_SLOW_OP_TIMEOUT_MS,
 } from './lib/proc.mjs';
 import { discoverSkillRoots, hookTemplateDirs, nativeDelphiAgents } from './lib/agents.mjs';
+import { isInstallTarget } from './lib/agent-paths.mjs';
 import {
   bundledSkills, planSkillCopies, applySkillCopies, summarizeRows, skillsBackupRoot,
 } from './lib/skills.mjs';
@@ -232,9 +233,14 @@ section('4/6 分发 skills');
 if (apply) {
   const pkg = packageDir();
   const allRoots = discoverSkillRoots();
-  const roots = allRoots.filter((r) => r.live);
-  const deadRoots = allRoots.filter((r) => !r.live);
+  const roots = allRoots.filter(isInstallTarget);
+  const deadRoots = allRoots.filter((r) => !roots.includes(r));
   const { names } = planSkillCopies(pkg, roots);
+  // `xp-gate install-skill` has no --agents option (only --verbose/--force), so
+  // it writes to whichever roots IT knows about -- measured 2026-12-09 it had
+  // re-created ~/.trae and ~/xp-gate/skills. `pruneDeadRoots` below removes the
+  // copies it leaves outside the install set; that is what keeps the two views
+  // from drifting apart.
   for (const name of names) {
     const r = xp(['install-skill', name, '--force'], { timeout: 240000 });
     log(`install-skill ${name} → 退出码 ${r.status}${r.status === 0 ? '' : ` (${tail(r, 200)})`}`);
@@ -258,13 +264,13 @@ if (apply) {
 } else {
   const pkg = packageDir();
   const allRoots = discoverSkillRoots();
-  const roots = allRoots.filter((r) => r.live);
+  const roots = allRoots.filter(isInstallTarget);
   const { rows } = planSkillCopies(pkg, roots);
   const summary = summarizeRows(rows);
   table(['agent', 'total', 'ok', 'drift', 'missing'], [...summary.entries()].map(([a, s]) => [a, s.total, s.ok, s.drift, s.missing]));
-  const deadRoots = allRoots.filter((r) => !r.live);
+  const deadRoots = allRoots.filter((r) => !roots.includes(r));
   if (deadRoots.length) {
-    note('以下残留目录不会分发，实际执行时还会清掉其中被 install-skill 误写入的副本：');
+    note('以下目录不会分发，实际执行时还会清掉其中被 install-skill 误写入的副本：');
     for (const r of deadRoots) note(`${r.agent}: ${r.reason} (${r.dir})`);
   }
   log('dry-run 未执行 install-skill / 直拷');
