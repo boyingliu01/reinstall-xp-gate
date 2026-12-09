@@ -1,16 +1,16 @@
 {
   "total": {
     "lines": {
-      "pct": 93.87
+      "pct": 93.99
     },
     "branches": {
-      "pct": 93.32
+      "pct": 93.2
     },
     "functions": {
-      "pct": 90.97
+      "pct": 91.31
     },
     "statements": {
-      "pct": 93.87
+      "pct": 93.99
     }
   },
   "coverage.mjs": {
@@ -153,6 +153,20 @@
       "pct": 100
     }
   },
+  "latest-cache.mjs": {
+    "lines": {
+      "pct": 97.52
+    },
+    "branches": {
+      "pct": 89.66
+    },
+    "functions": {
+      "pct": 100
+    },
+    "statements": {
+      "pct": 97.52
+    }
+  },
   "mutations.mjs": {
     "lines": {
       "pct": 100
@@ -211,16 +225,16 @@
   },
   "probes.mjs": {
     "lines": {
-      "pct": 98.35
+      "pct": 98.52
     },
     "branches": {
-      "pct": 90.27
+      "pct": 90.3
     },
     "functions": {
-      "pct": 94.87
+      "pct": 96.08
     },
     "statements": {
-      "pct": 98.35
+      "pct": 98.52
     }
   },
   "proc.mjs": {

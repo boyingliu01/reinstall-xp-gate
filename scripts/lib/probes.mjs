@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runNpm, which, run } from './proc.mjs';
 import { semverOf } from './version.mjs';
+import { remember } from './latest-cache.mjs';
 
 /**
  * Asking each package manager what version is installed, and what is newest.
@@ -245,9 +246,35 @@ export function npmLatest(pkg, runNpmImpl = runNpm, sleepImpl = defaultSleep) {
   return npmLatestDetail(pkg, runNpmImpl, sleepImpl).version;
 }
 
-/** The same lookup as `npmLatest`, keeping why it failed. */
+/**
+ * The same lookup as `npmLatest`, keeping why it failed.
+ *
+ * Cached for the length of one process (issue #12): a round issues this for the
+ * same package several times, and on this machine one call measured 68.8 s.
+ * The cache does NOT make `--prefer-online` optional -- see latest-cache.mjs
+ * for why the npm HTTP cache must stay bypassed while this one is allowed.
+ */
 export function npmLatestDetail(pkg, runNpmImpl = runNpm, sleepImpl = defaultSleep) {
-  return npmViewVersion(['view', pkg, 'version', '--prefer-online'], runNpmImpl, sleepImpl);
+  return cacheDetail(`npm:${pkg}`, () => npmViewVersion(['view', pkg, 'version', '--prefer-online'], runNpmImpl, sleepImpl));
+}
+
+/**
+ * Cache an `npmViewVersion`-shaped `{ version, error }` answer.
+ *
+ * The producer runs AT MOST ONCE. An earlier version wrapped the whole call in
+ * `remember`, then re-ran it to recover the failure reason on a miss -- two
+ * `npm view` invocations where the point of this change is that there is one.
+ *
+ * The failure reason is deliberately not stored: `remember` caches only a
+ * non-empty version (a timeout must be retried, not remembered), so a miss here
+ * both asks and reports why it failed, and the next call asks again.
+ */
+function cacheDetail(key, produce) {
+  const hit = remember(key, () => '');
+  if (hit.cached) return { version: hit.version, error: '', cached: true };
+  const fresh = produce();
+  if (fresh.version) remember(key, () => fresh.version);
+  return { version: fresh.version, error: fresh.error, cached: false };
 }
 
 /** Synchronous delay; injected in tests so they do not actually wait. */
@@ -285,11 +312,11 @@ export function npmLatestOfficial(pkg, runNpmImpl = runNpm, sleepImpl = defaultS
 
 /** The same official-registry lookup as `npmLatestOfficial`, keeping why it failed. */
 export function npmLatestOfficialDetail(pkg, runNpmImpl = runNpm, sleepImpl = defaultSleep) {
-  return npmViewVersion(
+  return cacheDetail(`npm-official:${pkg}`, () => npmViewVersion(
     ['view', pkg, 'version', `--registry=${OFFICIAL_REGISTRY}`, '--prefer-online'],
     runNpmImpl,
     sleepImpl
-  );
+  ));
 }
 
 export function pythonBin(whichImpl = which) {
@@ -447,10 +474,19 @@ function indexVersionField(result) {
  */
 export async function pipLatest(pkg, deps = {}) {
   const d = { ...PIP_LATEST_DEPS, ...deps };
+  const hit = remember(`pip:${pkg}`, () => '');
+  if (hit.cached) return hit.version;
+
   const py = d.pythonBin();
-  if (!py) return d.pypiLatest(pkg);
-  const found = indexVersionField(d.run(py, ['-m', 'pip', 'index', 'versions', pkg], { timeout: 45000 }));
-  return found ?? d.pypiLatest(pkg);
+  const found = py
+    ? indexVersionField(d.run(py, ['-m', 'pip', 'index', 'versions', pkg], { timeout: 45000 }))
+    : null;
+  if (found) {
+    remember(`pip:${pkg}`, () => found);
+    return found;
+  }
+  // Fall back to PyPI JSON; that answer is cached by `pypiLatest` itself.
+  return d.pypiLatest(pkg);
 }
 
 /**
@@ -476,11 +512,31 @@ export async function fetchJsonVersion(url, timeoutMs, fetchImpl = fetch) {
 }
 
 export async function pypiLatest(pkg, fetchImpl = fetch) {
+  const key = `pypi:${pkg}`;
+  const hit = remember(key, () => '');
+  if (hit.cached) return hit.version;
+  const version = await fetchPypiVersion(pkg, fetchImpl);
+  if (version) remember(key, () => version);
+  return version;
+}
+
+/** The PyPI JSON `info.version`, normalised, or '' when the request failed. */
+async function fetchPypiVersion(pkg, fetchImpl) {
   const payload = await fetchJsonVersion(`https://pypi.org/pypi/${pkg}/json`, 8000, fetchImpl);
   return payload ? semverOf(payload.info?.version || '') : '';
 }
 
 export async function githubLatest(repo, fetchImpl = fetch) {
+  const key = `github:${repo}`;
+  const hit = remember(key, () => '');
+  if (hit.cached) return hit.version;
+  const version = await fetchGithubTag(repo, fetchImpl);
+  if (version) remember(key, () => version);
+  return version;
+}
+
+/** The release tag for `repo`, normalised, or '' when it could not be read. */
+async function fetchGithubTag(repo, fetchImpl) {
   const payload = await fetchJsonVersion(`https://api.github.com/repos/${repo}/releases/latest`, 6000, fetchImpl);
   return payload ? semverOf(payload.tag_name || '') : '';
 }

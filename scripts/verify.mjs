@@ -13,11 +13,20 @@ import { readRuntimeState, isHmrEnabled, pluginLoadVerdict, loadStatus } from '.
 import { readJson, isDir, isFile } from './lib/util.mjs';
 import { delphiSeats, seatModel, distinctModels } from './lib/delphi.mjs';
 import { section, table, note } from './lib/report.mjs';
+import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const asJson = args.includes('--json');
 const checks = [];
+
+// Issue #12: version lookups are idempotent within a round, and the round is a
+// sequence of scripts, not one process -- so the cache lives in the run
+// directory and is enabled explicitly here. `--no-cache` is for the one case a
+// TTL cannot serve: a release published seconds ago that the CDN has not
+// propagated (see latest-cache.mjs for why the npm cache stays bypassed).
+if (args.includes('--no-cache')) disableLatestCache();
+else enableLatestCache();
 
 function add(name, status, detail) {
   checks.push({ name, status, detail });

@@ -22,6 +22,7 @@ import {
 } from './lib/residue.mjs';
 import { hashTree, isDir, isFile, rmrf } from './lib/util.mjs';
 import { section, item, table, note } from './lib/report.mjs';
+import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 
 const skillRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
@@ -29,6 +30,7 @@ const apply = args.includes('--apply');
 const upgradeTools = args.includes('--upgrade-tools');
 const cleanProjectHooks = args.includes('--clean-project-hooks');
 const skipVerify = args.includes('--no-verify');
+const noCache = args.includes('--no-cache');
 const dryRun = !apply;
 const tag = dryRun ? '[dry]' : '[apply]';
 const PKG = '@boyingliu01/xp-gate';
@@ -73,6 +75,12 @@ section('0/6 基线快照');
 let runDir = '';
 if (apply) {
   runDir = makeRunDir();
+  // Issue #12: the round's cache lives in THIS run directory, so the scripts
+  // this reinstall shells out to (`verify`, `audit`) share the answers instead
+  // of each paying for them again. Set before any lookup runs.
+  process.env.XP_SKILL_RUN_DIR = runDir;
+  if (noCache) disableLatestCache();
+  else enableLatestCache();
   const copied = snapshotConfig(runDir);
   const baseline = collectBaseline();
   writeBaseline(runDir, baseline);
