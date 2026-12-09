@@ -152,3 +152,45 @@ test('stripNul removes NUL bytes that Windows console output introduces', () => 
   assert.equal(stripNul(undefined), '');
   assert.equal(stripNul(0), '0');
 });
+
+// ---------------------------------------------------------------------------
+// copyTree must not carry the source checkout's own bookkeeping.
+//
+// MEASURED 2026-12-09: installing from a working copy copied that copy's `.git`
+// into every agent's skills directory, so seven copies of the skill sat on the
+// same commit with the same uncommitted edits -- and the work written in one of
+// them never reached the repository. An installation is a product; a repository
+// and its gate run history are not part of it.
+// ---------------------------------------------------------------------------
+
+test('copyTree leaves out .git, .xp-gate and the quality history', (t) => {
+  const tmp = tmpDir(t);
+  const src = path.join(tmp, 'src');
+  fs.mkdirSync(path.join(src, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(src, '.xp-gate'), { recursive: true });
+  fs.mkdirSync(path.join(src, 'skills'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'SKILL.md'), '# x\n');
+  fs.writeFileSync(path.join(src, '.git', 'HEAD'), 'ref\n');
+  fs.writeFileSync(path.join(src, '.xp-gate', 'quality-status.json'), '{}\n');
+  fs.writeFileSync(path.join(src, '.quality-history.jsonl'), '{}\n');
+  fs.writeFileSync(path.join(src, 'skills', 'a.md'), 'a\n');
+
+  const dest = path.join(tmp, 'dest');
+  copyTree(src, dest);
+
+  assert.deepEqual(listFiles(dest), ['SKILL.md', 'skills/a.md']);
+});
+
+test('copyTree still replaces the destination so stale files cannot survive', (t) => {
+  const tmp = tmpDir(t);
+  const src = path.join(tmp, 'src');
+  fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, 'kept.md'), 'k\n');
+  const dest = path.join(tmp, 'dest');
+  fs.mkdirSync(dest);
+  fs.writeFileSync(path.join(dest, 'stale.md'), 's\n');
+
+  copyTree(src, dest);
+
+  assert.deepEqual(listFiles(dest), ['kept.md']);
+});

@@ -101,8 +101,37 @@ export function rmrf(p) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
+/**
+ * The noise directories, as an fs.cpSync filter.
+ *
+ * `SKIP_DIRS` above only prunes SUBS -DIRECTORIES during a walk, so a walk of a
+ * working copy never descends into `.git`. `fs.cpSync` has no such rule: it
+ * copies whatever is at the source root, so installing from a checkout carried
+ * that checkout's `.git` (and `.xp-gate/`, the gate run directory, and the
+ * quality history) into every agent's skills directory.
+ *
+ * MEASURED 2026-12-09: seven copies of this skill on one machine, each a full
+ * git checkout frozen on the same commit with the same uncommitted edits --
+ * which is exactly how the 2.0.3/2.0.4 work was written and then lost. An
+ * installation is a product; a repository is not part of it.
+ *
+ * `.xp-gate` and the quality history are regenerated per commit by the gates in
+ * whatever repository they run in, so a copy of them in an agent's skills
+ * directory describes a commit that directory is not at.
+ */
+const NOISE_AT_ANY_DEPTH = new Set(['node_modules', '.git', '__pycache__', '.svn', '.xp-gate', '.quality-history.jsonl']);
+
+/** True when `p` is a noise directory/file anywhere in a tree. */
+export function isNoiseEntry(p) {
+  return NOISE_AT_ANY_DEPTH.has(path.basename(p));
+}
+
 export function copyTree(src, dest) {
   rmrf(dest);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.cpSync(src, dest, { recursive: true, force: true });
+  fs.cpSync(src, dest, {
+    recursive: true,
+    force: true,
+    filter: (from) => path.resolve(from) === path.resolve(src) || !isNoiseEntry(from),
+  });
 }
