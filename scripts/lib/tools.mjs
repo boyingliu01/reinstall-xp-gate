@@ -9,6 +9,7 @@ import {
   pipLatest,
   pypiLatest,
   githubLatest,
+  githubLatestDetail,
 } from './probes.mjs';
 
 /**
@@ -138,6 +139,7 @@ const DEFAULT_DEPS = {
   npmLatest,
   pipLatest,
   githubLatest,
+  githubLatestDetail,
   pypiLatest,
   fetchImpl: fetch,
   lookup: latestFor,
@@ -183,11 +185,53 @@ export function detect(spec, deps = {}) {
  * that turns a tool row into 'outdated'.
  */
 export async function latestFor(row, deps = {}) {
+  // `await` is load-bearing: without it this returns `undefined` from a
+  // Promise, and every row reads as "no latest version".
+  return (await latestForDetail(row, deps)).version;
+}
+
+/**
+ * `latestFor` with the reason a lookup produced nothing (issue #8).
+ *
+ * The bare version was all the report could ever show, so a quota-exhausted
+ * GitHub call and an unreachable network were the same blank cell. `reason`
+ * carries the operator's next step; `channel` says which credential answered.
+ * Sources that do not report a reason return `{ version, reason: '' }` so the
+ * shape is uniform at the call site.
+ */
+export async function latestForDetail(row, deps = {}) {
+  const source = SOURCES[row.kind];
+  if (!source) return { version: '', reason: '' };
   const d = resolveDeps(deps);
-  const source = { npm: d.npmLatest, pip: d.pipLatest, binary: d.githubLatest }[row.kind];
-  if (!source) return '';
-  const raw = row.kind === 'npm' ? source(row.pkg) : await source(row.kind === 'pip' ? row.pkg : row.repo);
-  return semverOf(raw);
+  // The package name for npm/pip, the repository for a binary release.
+  const arg = row.kind === 'binary' ? row.repo : row.pkg;
+  return detailOf(await pickSource(d, deps, source)(arg));
+}
+
+/**
+ * The lookup to call, preferring an EXPLICITLY injected one.
+ *
+ * `githubLatest` (the bare version) and `githubLatestDetail` (version + reason)
+ * both exist; a test that injects the former means it, and routing straight to
+ * the latter would ignore the seam and hit the real network from a unit test.
+ */
+function pickSource(d, deps, source) {
+  return deps[source.plain] ? d[source.plain] : d[source.detail];
+}
+
+/** Which dependency answers each kind, and which answers it with a reason. */
+const SOURCES = {
+  npm: { plain: 'npmLatest', detail: 'npmLatest' },
+  pip: { plain: 'pipLatest', detail: 'pipLatest' },
+  binary: { plain: 'githubLatest', detail: 'githubLatestDetail' },
+};
+
+/** Normalise a probe answer (string or `{ version, reason }`) to the detail shape. */
+function detailOf(raw) {
+  if (raw && typeof raw === 'object') {
+    return { version: semverOf(raw.version), reason: raw.reason || '', channel: raw.channel || '' };
+  }
+  return { version: semverOf(raw), reason: '' };
 }
 
 /**
@@ -200,9 +244,33 @@ export async function classify(row, lookup = latestFor) {
     row.status = 'missing';
     return row;
   }
-  row.latest = await lookup(row);
+  const found = normaliseLookup(await lookup(row));
+  row.latest = found.version;
+  // WHY there is no latest version, when the probe can say (issue #8): "quota
+  // exhausted, resets at 18:12" and "network unreachable" are different facts
+  // and only one of them has a next step.
+  if (found.reason) row.latestReason = found.reason;
   row.status = statusOf(row);
   return row;
+}
+
+/**
+ * Accept both shapes a lookup may return.
+ *
+ * `latestFor` answers a bare version string; `latestForDetail` answers
+ * `{ version, reason }`. Tests inject a lookup of their own, so the seam has to
+ * accept whatever they hand back -- including `undefined` from a stub that only
+ * counts calls -- rather than assuming the richer shape.
+ */
+function normaliseLookup(found) {
+  return typeof found === 'string'
+    ? { version: found, reason: '' }
+    : { version: field(found, 'version'), reason: field(found, 'reason') };
+}
+
+/** One field of an object answer, or '' for anything that is not an object. */
+function field(found, name) {
+  return found && typeof found === 'object' ? found[name] || '' : '';
 }
 
 /**

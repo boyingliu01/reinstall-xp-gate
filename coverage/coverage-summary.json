@@ -1,16 +1,16 @@
 {
   "total": {
     "lines": {
-      "pct": 93.99
+      "pct": 93.86
     },
     "branches": {
-      "pct": 93.2
+      "pct": 92.91
     },
     "functions": {
-      "pct": 91.31
+      "pct": 90.92
     },
     "statements": {
-      "pct": 93.99
+      "pct": 93.86
     }
   },
   "coverage.mjs": {
@@ -139,6 +139,20 @@
       "pct": 94.14
     }
   },
+  "github.mjs": {
+    "lines": {
+      "pct": 90.91
+    },
+    "branches": {
+      "pct": 90
+    },
+    "functions": {
+      "pct": 82.35
+    },
+    "statements": {
+      "pct": 90.91
+    }
+  },
   "json-file.mjs": {
     "lines": {
       "pct": 100
@@ -225,16 +239,16 @@
   },
   "probes.mjs": {
     "lines": {
-      "pct": 98.52
+      "pct": 98.59
     },
     "branches": {
-      "pct": 90.3
+      "pct": 89.47
     },
     "functions": {
-      "pct": 96.08
+      "pct": 96.15
     },
     "statements": {
-      "pct": 98.52
+      "pct": 98.59
     }
   },
   "proc.mjs": {
@@ -351,16 +365,16 @@
   },
   "tools.mjs": {
     "lines": {
-      "pct": 98.81
+      "pct": 97.77
     },
     "branches": {
-      "pct": 95.31
+      "pct": 90.14
     },
     "functions": {
-      "pct": 94.74
+      "pct": 91.67
     },
     "statements": {
-      "pct": 98.81
+      "pct": 97.77
     }
   },
   "util.mjs": {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { runNpm, which, run } from './proc.mjs';
 import { semverOf } from './version.mjs';
 import { remember } from './latest-cache.mjs';
+import { githubRelease } from './github.mjs';
 
 /**
  * Asking each package manager what version is installed, and what is newest.
@@ -526,17 +527,42 @@ async function fetchPypiVersion(pkg, fetchImpl) {
   return payload ? semverOf(payload.info?.version || '') : '';
 }
 
-export async function githubLatest(repo, fetchImpl = fetch) {
-  const key = `github:${repo}`;
-  const hit = remember(key, () => '');
-  if (hit.cached) return hit.version;
-  const version = await fetchGithubTag(repo, fetchImpl);
-  if (version) remember(key, () => version);
-  return version;
+/**
+ * The newest release tag for `repo`, or '' when it could not be read.
+ *
+ * Delegates to `lib/github.mjs`, which tries the authenticated channel first
+ * (issue #8): anonymous REST is capped at 60 requests/hour/IP and was measured
+ * already exhausted, which is why every binary tool reported `unverified`.
+ */
+export async function githubLatest(repo, deps = {}) {
+  return (await githubLatestDetail(repo, deps)).version;
 }
 
-/** The release tag for `repo`, normalised, or '' when it could not be read. */
-async function fetchGithubTag(repo, fetchImpl) {
-  const payload = await fetchJsonVersion(`https://api.github.com/repos/${repo}/releases/latest`, 6000, fetchImpl);
-  return payload ? semverOf(payload.tag_name || '') : '';
+/**
+ * Accept either a deps bag or a bare `fetchImpl`.
+ *
+ * `githubLatest(repo, fetchImpl)` is the signature every existing call site and
+ * test uses, and this module took exactly that before issue #8 added channels.
+ * A function in the second position is a transport; reading it as a deps object
+ * would make every channel look absent and silently answer ''.
+ */
+function asGithubDeps(deps) {
+  return typeof deps === 'function' ? { fetchImpl: deps } : deps;
+}
+
+/**
+ * `githubLatest` with WHY it failed, so the report can distinguish "quota
+ * exhausted, reset at 18:12" from "network unreachable".
+ *
+ * The reason is not cached: `remember` stores only a non-empty version, so a
+ * failed lookup is retried next round rather than remembered as final.
+ */
+export async function githubLatestDetail(repo, deps = {}) {
+  const key = `github:${repo}`;
+  const d = asGithubDeps(deps);
+  const hit = remember(key, () => '');
+  if (hit.cached) return { version: hit.version, reason: '', cached: true };
+  const outcome = await githubRelease(repo, d);
+  if (outcome.version) remember(key, () => outcome.version);
+  return { version: outcome.version, reason: outcome.reason, channel: outcome.channel, cached: false };
 }
