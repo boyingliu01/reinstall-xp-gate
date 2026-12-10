@@ -14,13 +14,13 @@ import {
 import {
   makeRunDir, snapshotConfig, collectBaseline, writeBaseline,
 } from './lib/baseline.mjs';
-import { toolReport, upgradeTool } from './lib/tools.mjs';
-import { OFFICIAL_REGISTRY } from './lib/probes.mjs';
+import { toolReport, upgradeTool, cmpVersion } from './lib/tools.mjs';
+import { npmLatestDetail, OFFICIAL_REGISTRY } from './lib/probes.mjs';
 import { defaultSource, syncSelf } from './lib/selfsync.mjs';
 import {
   backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots,
 } from './lib/residue.mjs';
-import { hashTree, isDir, isFile, rmrf } from './lib/util.mjs';
+import { hashTree, isDir, isFile, rmrf, readJson } from './lib/util.mjs';
 import { section, item, table, note } from './lib/report.mjs';
 import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 
@@ -72,6 +72,34 @@ function isXpGateHook(file) {
   }
 }
 
+/** `--force`: rebuild even when the version already matches. */
+const force = args.includes('--force');
+
+/**
+ * The newest published version, or '' when it cannot be determined.
+ *
+ * '' means "cannot tell", which must NOT count as "already current": an
+ * unreachable registry would otherwise skip the rebuild on a machine that
+ * genuinely needs it.
+ */
+function lookupLatestForRebuild() {
+  const r = npmLatestDetail(PKG);
+  if (r.error) log(`无法查询 latest（${r.error}）：按需要重装处理`);
+  return r.version || '';
+}
+
+/**
+ * Whether the destructive rebuild has anything to accomplish.
+ *
+ * Written to be obviously conservative: it takes an explicit version match to
+ * skip, and every other state falls through to the full rebuild.
+ */
+export function needsRebuild({ installedVersion, latestVersion, force }) {
+  if (force) return true;
+  if (!installedVersion || !latestVersion) return true;
+  return cmpVersion(installedVersion, latestVersion) !== 0;
+}
+
 section('0/6 基线快照');
 let runDir = '';
 if (apply) {
@@ -97,6 +125,30 @@ if (apply) {
   log(`bundled skills=${baseline.bundledSkills.length} agents=${baseline.agents.length} nativeAgents=${baseline.nativeAgents.length}`);
 }
 
+/**
+ * Does this round need the destructive rebuild at all? (issue #10)
+ *
+ * "Reinstall" used to mean unconditional: uninstall --purge, npm uninstall,
+ * npm install, install --global, re-dispatch every skill, re-install every
+ * plugin. Measured 2026-12-09, that is ~113 s of work whose only purpose is to
+ * move a machine from version A to version B -- and when A is already B, every
+ * second of it reproduces the state it started from.
+ *
+ * The decision is deliberately narrow, because `--purge` DELETES the config
+ * directory and re-dispatches every skill copy:
+ *   - equal versions and no --force  -> skip the destructive stages
+ *   - anything else (unknown, older, newer, forced) -> full rebuild
+ *
+ * Skipping is not "less verification": `verify` still runs at the end and is
+ * exactly what reports residue and drift. What is skipped is the rewriting.
+ */
+const installedVersion = packageDir() ? readJson(path.join(packageDir(), 'package.json'))?.version || '' : '';
+const latestVersion = lookupLatestForRebuild();
+const rebuild = needsRebuild({ installedVersion, latestVersion, force });
+const skipReason = rebuild
+  ? ''
+  : `已安装 ${installedVersion} 与 latest ${latestVersion} 相同，跳过破坏性重装（--force 可强制全量）`;
+
 const oldPkgDir = packageDir();
 const oldNames = bundledSkills(oldPkgDir);
 const oldHashes = new Map(oldNames.map((n) => [n, hashTree(path.join(oldPkgDir, 'skills', n))]));
@@ -106,6 +158,9 @@ const templateDirs = hookTemplateDirs(rootsBefore).filter(hasXpGateMarker);
 const projectHooks = scanProjectHooks();
 
 section('1/6 卸载旧版 + 清理残留');
+if (!rebuild) {
+  log(`跳过：${skipReason}`);
+} else {
 log(`计划: xp-gate uninstall --global --purge --force`);
 if (oldPkgDir) {
   log(`旧包: ${oldPkgDir} (${oldNames.length} 个 skills)`);
@@ -178,9 +233,11 @@ if (apply) {
   }
 }
 
+}
+
 section('2/6 安装最新版');
-log(`npm install -g ${PKG}@latest`);
-if (apply) {
+log(rebuild ? `npm install -g ${PKG}@latest` : `跳过：${skipReason}`);
+if (apply && rebuild) {
   const snapDelphi = path.join(runDir, '.delphi-config.json');
   if (isFile(snapDelphi)) {
     const dest = path.join(HOME, '.config', 'xp-gate', '.delphi-config.json');
@@ -263,7 +320,12 @@ if (apply && upgradeTools) {
 }
 
 section('4/6 分发 skills');
-if (apply) {
+if (apply && !rebuild) {
+  // Skipping the redistribution is the point of `rebuild === false`: the copies
+  // already match the package, and `verify` at the end is what proves it. The
+  // table below is not printed because nothing was planned or applied.
+  log(`跳过：${skipReason}`);
+} else if (apply) {
   const pkg = packageDir();
   const allRoots = discoverSkillRoots();
   const roots = allRoots.filter(isInstallTarget);
@@ -298,6 +360,7 @@ if (apply) {
   const pkg = packageDir();
   const allRoots = discoverSkillRoots();
   const roots = allRoots.filter(isInstallTarget);
+  if (!rebuild) note(`实际执行时将跳过 skill 分发：${skipReason}`);
   const { rows } = planSkillCopies(pkg, roots);
   const summary = summarizeRows(rows);
   table(['agent', 'total', 'ok', 'drift', 'missing'], [...summary.entries()].map(([a, s]) => [a, s.total, s.ok, s.drift, s.missing]));
@@ -348,4 +411,8 @@ if (skipVerify) {
 
 if (!apply) {
   console.log('\n当前为 dry-run。确认无误后加 --apply 执行；加 --upgrade-tools 同时升级依赖工具。');
+}
+if (apply && !rebuild) {
+  console.log('\n本次未做破坏性重装（版本已是最新）。配置目录里的残留与手工改动因此原样保留；');
+  console.log('要让它们回到发布版，加 --force 做一次全量重装。');
 }
