@@ -1,16 +1,15 @@
 import { runNpm, toolVersion, which, run } from './proc.mjs';
-import { semverOf, cmpVersion } from './version.mjs';
+import { semverOf, cmpVersion, versionConflict } from './version.mjs';
 import {
   PACKAGE_INSTALL_TIMEOUT_MS,
   npmLatest,
-  pythonBin,
   pipShowVersion,
-  pipToolRuntime,
   pipLatest,
   pypiLatest,
   githubLatest,
   githubLatestDetail,
 } from './probes.mjs';
+import { pythonBin, pipToolRuntime } from './interpreter.mjs';
 
 /**
  * Classifying the gate tools: what is installed, what is newest, what to do.
@@ -111,18 +110,6 @@ function pipVersion(shown, probed) {
   return semverOf(probed) || probed;
 }
 
-/**
- * A one-line description of a banner/metadata disagreement, or '' when they
- * agree or one of them is missing.
- *
- * Equal versions are not a conflict, and neither is "only one answered": the
- * point is to surface a REAL split install (two interpreters, two versions),
- * not to warn on every tool that prints an unparseable banner.
- */
-export function versionConflict(banner, metadata) {
-  if (!banner || !metadata || cmpVersion(banner, metadata) === 0) return '';
-  return `Python 元数据称 ${metadata}，但 PATH 上该工具自报 ${banner}（两处安装不一致）`;
-}
 
 /** A venv install is not on PATH, so the path has to say how to reach it. */
 function pipPath(resolvedPath, pkg) {
@@ -419,15 +406,15 @@ export { semverOf, cmpVersion } from './version.mjs';
 export {
   PACKAGE_INSTALL_TIMEOUT_MS,
   npmLatest,
-  pythonBin,
   pipShowVersion,
-  pipToolRuntime,
-  // Which interpreter a console script actually runs under -- the difference
-  // between "python is installed" and "the gate runs this build" (issue #7).
-  shebangBin,
-  metadataVersion,
   pipLatest,
   fetchJsonVersion,
   pypiLatest,
   githubLatest,
 } from './probes.mjs';
+
+// `pipToolRuntime` / `shebangBin` / `metadataVersion` are deliberately NOT
+// re-exported here: they answer "which interpreter runs this tool", which is
+// the probe layer's question, and every caller already imports `probes.mjs`
+// directly. Re-exporting them pushed this module over Gate 4's export ceiling
+// (11/10) to serve no caller at all.

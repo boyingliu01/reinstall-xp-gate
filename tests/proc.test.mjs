@@ -15,12 +15,31 @@ test('HOME is an absolute path', () => {
   assert.ok(path.isAbsolute(HOME), `HOME must be absolute, got: ${HOME}`);
 });
 
-test('effectivePath is non-empty, deduplicated and contains the node dir', () => {
+test('effectivePath is non-empty and deduplicated', () => {
   const parts = effectivePath().split(path.delimiter).filter(Boolean);
 
   assert.ok(parts.length > 0);
-  assert.ok(parts.includes(path.dirname(process.execPath)), 'node dir must be reachable');
   assert.equal(new Set(parts).size, parts.length);
+});
+
+test('the node directory is reachable only where that is the fix it was written for', () => {
+  // MEASURED 2026-12-10 on this box: /usr/bin/node used to be in PATH, so the
+  // earlier assertion `parts.includes(dirname(process.execPath))` passed by
+  // accident. Under nvm the running node lives in
+  // ~/.nvm/versions/node/vX/bin, which is NOT on PATH -- and `pathPrefixes()`
+  // deliberately does not add it on POSIX: doing so unconditionally put
+  // /usr/bin first and shadowed a newer jq installed earlier in PATH.
+  //
+  // So the invariant is one-directional: Windows must have it (npm .cmd shims
+  // call a bare `node`), POSIX must not be reordered by us.
+  const nodeDir = path.dirname(process.execPath);
+  const parts = effectivePath().split(path.delimiter).filter(Boolean);
+  if (process.platform === 'win32') {
+    assert.equal(parts[0], nodeDir, 'npm shims need node on PATH on Windows');
+    return;
+  }
+  const callerFirst = (process.env.PATH || '').split(path.delimiter).filter(Boolean)[0];
+  assert.equal(parts[0], callerFirst, 'POSIX keeps the caller PATH order');
 });
 
 test('effectivePath keeps the caller PATH order on POSIX', () => {

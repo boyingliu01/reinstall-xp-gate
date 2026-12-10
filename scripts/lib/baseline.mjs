@@ -4,23 +4,14 @@ import { HOME, packageDir, runNpm, gitConfig, xpJson } from './proc.mjs';
 import { discoverSkillRoots, nativeDelphiAgents } from './agents.mjs';
 import { bundledSkills } from './skills.mjs';
 import { isFile, readJson, stamp, writeJson } from './util.mjs';
+import { fatalMkdir } from './safe-io.mjs';
+import { cfgDir, runsRoot, makeRunDir } from './run-paths.mjs';
 
 /** Files in `~/.config/xp-gate` that are USER configuration, not install state. */
 const USER_CONFIG_FILES = ['.delphi-config.json', 'xp-gate.json'];
 
-export function cfgDir() {
-  return path.join(HOME, '.config', 'xp-gate');
-}
 
-export function runsRoot() {
-  return path.join(HOME, '.local', 'share', 'xp-gate', 'reinstall-runs');
-}
 
-export function makeRunDir() {
-  const dir = path.join(runsRoot(), stamp());
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
 
 /**
  * The newest run directory that still holds a copy of `name`, or ''.
@@ -32,6 +23,8 @@ export function makeRunDir() {
  * repairing it. Falling back to the most recent surviving snapshot breaks that
  * self-destruct loop.
  */
+export { cfgDir, runsRoot, makeRunDir } from './run-paths.mjs';
+
 export function newestSnapshotOf(name) {
   let dirs = [];
   try {

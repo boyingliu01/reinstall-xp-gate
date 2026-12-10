@@ -3,6 +3,7 @@ import path from 'node:path';
 import { HOME } from './proc.mjs';
 import { copyTree, isDir, isFile, pruneBackups, sameTree, stamp } from './util.mjs';
 import { cmpVersion } from './version.mjs';
+import { tryReadFile } from './safe-io.mjs';
 
 const SKILL_NAME = 'reinstall-xp-gate';
 
@@ -33,7 +34,9 @@ function skillVersion(dir) {
   if (!isDir(dir) || !isFile(path.join(dir, 'SKILL.md'))) return null;
   const versionFile = path.join(dir, 'VERSION');
   if (!isFile(versionFile)) return '';
-  return fs.readFileSync(versionFile, 'utf8').trim();
+  // Unreadable is treated as "no version": the comparison below then falls back
+  // to the other tree, which is the safe direction for choosing a source.
+  return tryReadFile(versionFile).text.trim();
 }
 
 export function backupDirFor(agent) {

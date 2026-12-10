@@ -5,9 +5,10 @@ import path from 'node:path';
 
 import { tmpDir } from './fixtures.mjs';
 
+import { pythonBin } from '../scripts/lib/interpreter.mjs';
+
 import {
   npmLatest,
-  pythonBin,
   pipShowVersion,
   pipLatest,
   fetchJsonVersion,
@@ -363,7 +364,7 @@ test('latestFor normalises the npm answer through semverOf', async () => {
 // (which used `pythonBin()`) upgraded the interpreter the gate does not use.
 // ---------------------------------------------------------------------------
 
-import { shebangBin, metadataVersion, pipToolRuntime } from '../scripts/lib/probes.mjs';
+import { shebangBin, metadataVersion, pipToolRuntime } from '../scripts/lib/interpreter.mjs';
 
 /** A fake script file whose first line is `shebang`. */
 function scriptWithShebang(t, shebang) {

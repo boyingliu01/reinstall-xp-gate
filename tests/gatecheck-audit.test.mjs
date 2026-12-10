@@ -119,10 +119,15 @@ test('runCase returns a well-formed result even when the gate id does not exist'
 });
 
 test('runCase leaves no temporary repo behind', () => {
-  const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('xgr-gate-')).length;
+  // Counted as a SET, not a total: node:test runs files in parallel, and other
+  // tests in this suite create and remove their own `xgr-gate-*` fixtures at the
+  // same time. Comparing totals made this fail under load while the code under
+  // test was correct -- a test measuring its neighbours.
+  const fixtures = () => new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('xgr-gate-')));
+  const before = fixtures();
   runCase(probeCase());
-  const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('xgr-gate-')).length;
-  assert.equal(after, before, 'every fixture repo must be removed, including on the dirty run');
+  const leaked = [...fixtures()].filter((n) => !before.has(n));
+  assert.deepEqual(leaked, [], 'every fixture repo must be removed, including on the dirty run');
 });
 
 test('runCase records a throwing plant() as unmeasurable instead of propagating', () => {

@@ -4,6 +4,54 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.1.1] - 2026-12-10
+
+### Fixed
+
+- **Gate 4 reported 28 warnings against a baseline of 24.** All of them are now
+  gone, and none of them by suppressing the rule.
+
+  Fifteen calls did filesystem work with no error path at all -- `writeJson`,
+  `copyTree`, `makeRunDir`, `gatecheck.tmpRepo`, the version cache, and the
+  three scripts that write their own artefacts. They now go through
+  `scripts/lib/safe-io.mjs`, which returns `{ ok, error }` rather than throwing
+  and lets each caller decide: a cache that cannot be written is a miss, a
+  backup that cannot be created is fatal. Swallowing the error would have been
+  the same bug with better manners.
+
+  The `spawnSync` sites got the error path Gate 4 was asking for, and it is not
+  a formality: `spawnSync` reports a missing binary through `r.error` rather
+  than throwing, and the bundled `@archlinter/cli` shim is exactly the kind of
+  thing that can be present but not runnable. A failed spawn now produces
+  `status: null` with the reason, which every caller already branches on.
+
+- **Three modules were split to satisfy the export ceiling**, along seams that
+  were already there: `probes.mjs` (19 exports) into `npm-probe.mjs`,
+  `registries.mjs` and `interpreter.mjs`; `baseline.mjs` into `run-paths.mjs`.
+  `tools.mjs` lost a re-export block that no caller used.
+
+- **`versionConflict` moved to `version.mjs`**, where the other pure version
+  comparisons live.
+
+### Fixed (tests)
+
+- **`tests/proc.test.mjs` asserted something the code never promised.** It
+  required the running node's directory to be on PATH; that passed only while
+  the box used `/usr/bin/node`. Under nvm the interpreter lives elsewhere and
+  `pathPrefixes()` deliberately does not add it on POSIX (doing so is what once
+  shadowed a newer jq). The test now pins the real invariant: Windows must
+  have node first, POSIX must not be reordered.
+
+- **`runCase leaves no temporary repo behind` measured its neighbours.** It
+  compared the TOTAL count of `xgr-gate-*` directories in the system temp dir
+  before and after, so any test running in parallel created a fixture that made
+  it fail. It now compares the set of names, which is what the assertion meant.
+
+### Known limitation
+
+Gate 4 still reports 69 `info`-level findings (magic numbers and similar). They
+are non-blocking by design and are not counted as debt by `gate-coverage`.
+
 ## [2.1.0] - 2026-12-10
 
 Closes the nine open issues (#7-#16). Every number below was measured on this

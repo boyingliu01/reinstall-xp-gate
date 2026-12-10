@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { tryMkdir } from './safe-io.mjs';
 
 /**
  * Filesystem primitives: existence, tree listing, hashing, copying.
@@ -128,7 +129,10 @@ export function isNoiseEntry(p) {
 
 export function copyTree(src, dest) {
   rmrf(dest);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  // The parent must exist before the copy; failing here must name the path
+  // rather than surface as a bare ENOENT from deep inside `fs.cpSync`.
+  const parent = tryMkdir(path.dirname(dest));
+  if (!parent.ok) throw new Error(`无法创建 ${path.dirname(dest)}（${parent.error}），复制自 ${src}`);
   fs.cpSync(src, dest, {
     recursive: true,
     force: true,

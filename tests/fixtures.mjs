@@ -38,8 +38,15 @@ export function fakePkg(t, names, prefix = 'xgr-pkg-') {
   const pkg = tmpDir(t, prefix);
   for (const name of names) {
     const dir = path.join(pkg, 'skills', name);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'SKILL.md'), `# ${name}\n`);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `# ${name}\n`);
+    } catch (error) {
+      // A fixture that silently failed to build would make the test assert
+      // against a package that does not exist -- the false pass this suite
+      // exists to prevent.
+      throw new Error(`fixture ${name} could not be created at ${dir}: ${error.message}`);
+    }
   }
   return pkg;
 }
@@ -57,5 +64,9 @@ export function deploySkill(pkg, root, name, as = name) {
 
 /** Overwrite a deployed skill's SKILL.md to simulate a user-edited copy. */
 export function editSkill(dir, content) {
-  fs.writeFileSync(path.join(dir, 'SKILL.md'), content);
+  try {
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), content);
+  } catch (error) {
+    throw new Error(`could not edit ${dir}: ${error.message}`);
+  }
 }

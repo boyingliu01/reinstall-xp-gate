@@ -39,6 +39,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { tryReaddir } from './lib/safe-io.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -88,15 +89,41 @@ function isEntryScript(file) {
   return /^scripts\/[^/]+\.mjs$/.test(file) && !file.startsWith('scripts/lib/');
 }
 
+/** `git` with its failure modes folded into one string, or `{ stdout }`. */
+function runGit(args) {
+  const label = `git ${args.join(' ')}`;
+  try {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    return failureOf(r) || { stdout: String(r.stdout || '') };
+  } catch (error) {
+    return { error: `${label}: ${error.message}` };
+  }
+}
+
+/** The failure a spawnSync result represents, or null when it succeeded. */
+function failureOf(r) {
+  if (r.error) return { error: r.error.message };
+  if (r.status !== 0) return { error: String(r.stderr || '').trim() || `exit ${r.status}` };
+  return null;
+}
+
+/** Paths out of `git status --porcelain` (offset) or `git diff --name-only`. */
+function parseStatus(stdout, isDiff) {
+  const lines = String(stdout || '').split('\n').filter(Boolean);
+  return lines.map((line) => (isDiff ? line : line.slice(STATUS_PREFIX_LENGTH)).trim()).filter(Boolean);
+}
+
 /** Files this change touches: working tree + staged, or a ref diff. */
 function changedFiles() {
   const base = valueOf('--base');
   const args = base ? ['diff', '--name-only', base] : ['status', '--porcelain', '--untracked-files=all'];
-  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
-  if (r.status !== 0) return { files: [], error: String(r.stderr || '').trim() };
-  const lines = String(r.stdout || '').split('\n').filter(Boolean);
-  // `git status --porcelain` prefixes two status columns and a space.
-  return { files: lines.map((line) => (base ? line : line.slice(3)).trim()).filter(Boolean), error: '' };
+  // `spawnSync` reports failure in its result rather than throwing; the wrong
+  // status is turned into an error here because acting on an empty file list
+  // would mean "nothing to check", which is the silent pass this file exists
+  // to prevent.
+  const r = runGit(args);
+  if (r.error) return { files: [], error: r.error };
+  return { files: parseStatus(r.stdout, Boolean(base)), error: '' };
 }
 
 /**
@@ -139,16 +166,17 @@ export function chooseTier(files) {
 /** Run one planned command; returns true on success. */
 function runOne(command) {
   const [kind, ...rest] = command;
-  if (kind === '--test') {
-    if (rest[0] === 'all') {
-      const files = fs.readdirSync(path.join(root, 'tests'))
-        .filter((f) => f.endsWith('.test.mjs'))
-        .map((f) => path.join('tests', f));
-      return run(`node --test ${files.length} file(s)`, process.execPath, ['--test', ...files]);
-    }
-    return run(`node --test ${rest.join(' ')}`, process.execPath, ['--test', ...rest]);
+  if (kind !== '--test') return run(`node ${rest.join(' ')}`, process.execPath, rest);
+  if (rest[0] !== 'all') return run(`node --test ${rest.join(' ')}`, process.execPath, ['--test', ...rest]);
+  // An unreadable tests directory would otherwise run zero files and report
+  // success, so it is reported instead.
+  const all = tryReaddir(path.join(root, 'tests'));
+  if (!all.ok) {
+    console.error(`check: 无法读取 tests/（${all.error}）`);
+    return false;
   }
-  return run(`node ${rest.join(' ')}`, process.execPath, rest);
+  const files = all.entries.filter((f) => f.endsWith('.test.mjs')).map((f) => path.join('tests', f));
+  return run(`node --test ${files.length} file(s)`, process.execPath, ['--test', ...files]);
 }
 
 /** The plan, in the one place that decides what a reader sees. */
@@ -163,9 +191,18 @@ function printPlan(tier, files, plan) {
 
 function run(label, cmd, args) {
   console.log(`\n▶ ${label}`);
-  const r = spawnSync(cmd, args, { cwd: root, stdio: 'inherit' });
-  if (r.status !== 0) console.log(`✗ ${label} 失败（退出码 ${r.status}）`);
-  return r.status === 0;
+  try {
+    const r = spawnSync(cmd, args, { cwd: root, stdio: 'inherit' });
+    if (r.error) {
+      console.log(`✗ ${label} 无法启动：${r.error.message}`);
+      return false;
+    }
+    if (r.status !== 0) console.log(`✗ ${label} 失败（退出码 ${r.status}）`);
+    return r.status === 0;
+  } catch (error) {
+    console.log(`✗ ${label} 抛出：${error.message}`);
+    return false;
+  }
 }
 
 function main() {

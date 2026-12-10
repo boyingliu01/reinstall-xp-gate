@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isFile, stripNul } from './util.mjs';
+import { spawnFailed } from './spawn-result.mjs';
 import {
   comspecOf,
   isWindowsShim,
@@ -104,9 +105,26 @@ function spawnOpts(opts, defaultTimeout) {
   };
 }
 
+/**
+ * Spawn, and turn a spawn failure into a result the callers already understand.
+ *
+ * `spawnSync` does not throw for a missing binary or a failed exec: it reports
+ * `{ error, status: null }`, and every caller here branches on `status`. The
+ * `catch` is not decoration -- `spawnSync` DOES throw for a malformed options
+ * object (a bad `env`, a non-string timeout), and that must not take the whole
+ * reinstall down with a stack trace instead of a named failure.
+ *
+ * The normalised result keeps `status: null` on failure so `?? 1` and
+ * `status === 0` checks downstream keep their meaning.
+ */
 export function run(cmd, args, opts = {}) {
-  return spawnSync(cmd, args, spawnOpts(opts, 120000));
+  try {
+    return spawnSync(cmd, args, spawnOpts(opts, 120000));
+  } catch (error) {
+    return spawnFailed(cmd, error);
+  }
 }
+
 
 /**
  * Windows 上直接 spawn .cmd/.bat 会 EINVAL；经 Git Bash 的 shell 执行 .cmd 又因
@@ -114,15 +132,24 @@ export function run(cmd, args, opts = {}) {
  */
 export function probe(cmdPath, args, opts = {}) {
   if (!isWindowsShim(cmdPath)) return run(cmdPath, args, opts);
+  return viaComspec(cmdPath, args, opts);
+}
+
+/** Run a `.cmd` shim through cmd.exe, reporting a spawn failure as a result. */
+function viaComspec(cmdPath, args, opts) {
   const env = opts.env ?? envWithPath();
   const line = `"${cmdPath}" ${args.map((a) => `"${a}"`).join(' ')}`;
-  return spawnSync(comspecOf(env), ['/d', '/s', '/c', `"${line}"`], {
-    windowsVerbatimArguments: true,
-    timeout: opts.timeout ?? 15000,
-    encoding: 'utf8',
-    maxBuffer: 8 * 1024 * 1024,
-    env,
-  });
+  try {
+    return spawnSync(comspecOf(env), ['/d', '/s', '/c', `"${line}"`], {
+      windowsVerbatimArguments: true,
+      timeout: opts.timeout ?? PROBE_TIMEOUT_MS,
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+      env,
+    });
+  } catch (error) {
+    return spawnFailed(cmdPath, error);
+  }
 }
 
 export function which(tool) {
@@ -191,13 +218,22 @@ export function runNpm(args, opts = {}) {
   if (!cli) {
     return { status: 127, stdout: '', stderr: 'npm-cli.js not found next to node' };
   }
-  return spawnSync(process.execPath, [cli, ...args], spawnOpts(opts, 180000));
+  try {
+    return spawnSync(process.execPath, [cli, ...args], spawnOpts(opts, 180000));
+  } catch (error) {
+    return spawnFailed(cli, error);
+  }
 }
 
 /** The raw `Path` value of one registry environment key, or ''. */
 function readRegPath(key) {
   if (!isFile(WIN_REG)) return '';
-  const r = spawnSync(WIN_REG, ['query', key, '/v', 'Path'], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-  if (r.status !== 0) return '';
-  return parseRegPathLine(r.stdout);
+  try {
+    const r = spawnSync(WIN_REG, ['query', key, '/v', 'Path'], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
+    return r.status === 0 ? parseRegPathLine(r.stdout) : '';
+  } catch {
+    // A registry key that cannot be queried contributes no PATH entries; the
+    // caller merges what it has.
+    return '';
+  }
 }

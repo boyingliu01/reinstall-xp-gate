@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { run } from './proc.mjs';
+import { tryWriteFile } from './safe-io.mjs';
 import { rmrf } from './util.mjs';
 import { verdictOf } from './verdict.mjs';
 
@@ -102,7 +103,10 @@ function tmpRepo() {
   run('git', ['init', '-q'], { cwd: dir });
   run('git', ['config', 'user.email', 'audit@localhost'], { cwd: dir });
   run('git', ['config', 'user.name', 'audit'], { cwd: dir });
-  fs.writeFileSync(path.join(dir, 'README.md'), '# fixture\n');
+  // A control tree that could not be written is an unmeasurable case, not a
+  // clean one -- the audit's own rule for "the control was blocked too".
+  const seed = tryWriteFile(path.join(dir, 'README.md'), '# fixture\n');
+  if (!seed.ok) throw new Error(`无法创建对照仓库 ${dir}（${seed.error}）`);
   return dir;
 }
 

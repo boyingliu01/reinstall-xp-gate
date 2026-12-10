@@ -26,8 +26,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { tryMkdir, tryWriteFile } from './lib/safe-io.mjs';
 
 const LINE_FLOOR = 80;
+
+/** Write the artefact, reporting a failure; false means "do not continue". */
+function writeOrFail(summary) {
+  const written = writeSummary(summary);
+  if (written.ok) return true;
+  console.error(`coverage: 无法写入 ${written.error}`);
+  process.exitCode = 1;
+  return false;
+}
+
+/** Write the istanbul artefact the gate reads, reporting rather than throwing. */
+function writeSummary(summary) {
+  const dir = path.join(root, 'coverage');
+  const mk = tryMkdir(dir);
+  if (!mk.ok) return { ok: false, error: `${dir}（${mk.error}）` };
+  const w = tryWriteFile(path.join(dir, 'coverage-summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
+  return w.ok ? { ok: true } : { ok: false, error: `${w.file}（${w.error}）` };
+}
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** A coverage cell: digits with an optional decimal part. */
@@ -90,47 +109,71 @@ export function meanOf(rows) {
 }
 
 /** Run the suite with coverage and return the parsed rows. */
+const COVERAGE_TIMEOUT_MS = 600000;
+const COVERAGE_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
 function collect() {
-  const files = fs.readdirSync(path.join(root, 'tests'))
-    .filter((f) => f.endsWith('.test.mjs'))
-    .map((f) => path.join('tests', f));
-  const r = spawnSync(process.execPath, ['--experimental-test-coverage', '--test', ...files], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  let files = [];
+  try {
+    files = fs.readdirSync(path.join(root, 'tests'))
+      .filter((f) => f.endsWith('.test.mjs'))
+      .map((f) => path.join('tests', f));
+  } catch (error) {
+    // No test files means no rows, which `main` already treats as a broken
+    // measurement rather than as full coverage.
+    return { rows: [], exitCode: 1, out: `cannot read tests/: ${error.message}` };
+  }
+  let r = null;
+  try {
+    r = spawnSync(process.execPath, ['--experimental-test-coverage', '--test', ...files], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: COVERAGE_TIMEOUT_MS,
+      maxBuffer: COVERAGE_MAX_OUTPUT_BYTES,
+    });
+  } catch (error) {
+    return { rows: [], exitCode: 1, out: `cannot run the suite: ${error.message}` };
+  }
   const out = `${r.stdout || ''}${r.stderr || ''}`;
   return { rows: reportLines(out).map(fileRow).filter(Boolean), exitCode: r.status, out };
 }
 
-function main() {
-  const { rows, exitCode, out } = collect();
-  if (rows.length === 0) {
-    // Zero rows is a broken measurement, not full coverage. Saying so is the
-    // whole lesson of scripts/hp-gate.mjs, where an empty parse read as a clean
-    // pass and reported a tree with a CCN-22 function as compliant.
-    console.error('coverage: node produced no per-file rows -- cannot report a percentage');
-    console.error(out.split(/\r?\n/).slice(-15).join('\n'));
-    // exitCode, not exit(): consistent with the success path below, and the
-    // stderr report above must reach the reader before the process goes away.
-    process.exitCode = 1;
+/** Print the result in the shape the caller asked for. */
+function report({ summary, worst, count }) {
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify({ total: summary.total.lines.pct, worst, files: count }, null, 2));
     return;
   }
+  console.log(`coverage: ${count} files, lines ${summary.total.lines.pct}%`
+    + ` (floor ${LINE_FLOOR}%), worst ${worst.file} at ${worst.lines}%`);
+}
 
+/** Zero rows is a broken measurement, not full coverage; report and stop. */
+function rejectEmpty(collection) {
+  if (collection.rows.length) return false;
+  // The whole lesson of scripts/hp-gate.mjs: an empty parse read as a clean
+  // pass and reported a tree with a CCN-22 function as compliant.
+  console.error('coverage: node produced no per-file rows -- cannot report a percentage');
+  console.error(collection.out.split(/\r?\n/).slice(-15).join('\n'));
+  // exitCode, not exit(): the stderr report must reach the reader first.
+  process.exitCode = 1;
+  return true;
+}
+
+function main() {
+  const collection = collect();
+  if (rejectEmpty(collection)) return;
+  const { rows, exitCode } = collection;
   const worst = rows.reduce((a, b) => (a.lines <= b.lines ? a : b));
   // Relative paths only: an absolute one buries this machine's temp directory in
   // a committed artefact, and the gate reads `total` anyway.
   const summary = { total: meanOf(rows), ...Object.fromEntries(rows.map((r) => [r.file, istanbulEntry(r)])) };
+  // Writing the artefact is what the gate reads; failing to write it must fail
+  // the gate rather than leave a stale file describing an older commit.
+  if (!writeOrFail(summary)) return;
 
-  fs.mkdirSync(path.join(root, 'coverage'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'coverage', 'coverage-summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
 
-  if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ total: summary.total.lines.pct, worst, files: rows.length }, null, 2));
-  } else {
-    console.log(`coverage: ${rows.length} files, lines ${summary.total.lines.pct}%`
-      + ` (floor ${LINE_FLOOR}%), worst ${worst.file} at ${worst.lines}%`);
-  }
+  report({ summary, worst, count: rows.length });
 
   // The test run itself failing must fail this step too; the coverage gate is not
   // a substitute for the suite.

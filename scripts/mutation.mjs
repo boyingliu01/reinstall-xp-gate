@@ -44,14 +44,26 @@ function runSuite() {
   // Node's test runner expands a glob on Windows but NOT on Linux -- CI caught
   // this as "Could not find '.../tests/*.test.mjs'". Listing the files removes
   // the dependency on who does the expanding.
-  const files = fs.readdirSync(path.join(root, 'tests'))
-    .filter((f) => f.endsWith('.test.mjs'))
-    .map((f) => path.join('tests', f));
-  const r = spawnSync(process.execPath, ['--test', ...files], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  let files = [];
+  try {
+    files = fs.readdirSync(path.join(root, 'tests'))
+      .filter((f) => f.endsWith('.test.mjs'))
+      .map((f) => path.join('tests', f));
+  } catch (error) {
+    // Zero test files would make every mutation "survive" or "die" for reasons
+    // unrelated to the code, so this is reported as a runner problem.
+    return { failed: -1, out: `cannot read tests/: ${error.message}`, status: null };
+  }
+  let r;
+  try {
+    r = spawnSync(process.execPath, ['--test', ...files], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    return { failed: -1, out: `cannot run the suite: ${error.message}`, status: null };
+  }
   const out = `${r.stdout || ''}${r.stderr || ''}`;
   // -1 signals "could not read a count" (see lib/testreport.mjs). Treating that
   // as 0 would report a crashed runner as a surviving mutation; treating it as

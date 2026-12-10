@@ -52,6 +52,11 @@ const ccnArg = argv.indexOf('--ccn');
 /** Same default as Gate 3's `CCN_THRESHOLD`; only the ignore list is wider. */
 const CCN_THRESHOLD = ccnArg >= 0 ? Number(argv[ccnArg + 1]) : 5;
 
+/** Budgets for the two child processes this script starts, named by intent. */
+const RUN_TIMEOUT_MS = 120000;
+const CHECK_TIMEOUT_MS = 30000;
+const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+
 const SOURCE_EXT = /\.(mjs|cjs)$/;
 
 /**
@@ -82,14 +87,20 @@ const ENV = { ...process.env, PATH: effectivePath() };
  * rather than a constant so the tool and the verdict cannot disagree.
  */
 function lizardCsv(files) {
-  const r = spawnSync('lizard', ['--csv', '-l', 'javascript', '-C', String(CCN_THRESHOLD), ...files], {
-    encoding: 'utf8',
-    env: ENV,
-    timeout: 120000,
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  const failure = describeSpawnFailure(r);
-  return failure ? { error: failure } : { csv: String(r.stdout || '') };
+  try {
+    const r = spawnSync('lizard', ['--csv', '-l', 'javascript', '-C', String(CCN_THRESHOLD), ...files], {
+      encoding: 'utf8',
+      env: ENV,
+      timeout: RUN_TIMEOUT_MS,
+      maxBuffer: MAX_OUTPUT_BYTES,
+    });
+    const failure = describeSpawnFailure(r);
+    return failure ? { error: failure } : { csv: String(r.stdout || '') };
+  } catch (error) {
+    // Same rule as `describeSpawnFailure`: a lizard that will not run is an
+    // error to report, never an empty scan that reads as clean code.
+    return { error: 'lizard not runnable: ' + error.message };
+  }
 }
 
 /** Turn a spawnSync result into one line a human can act on, or null on success. */
@@ -110,14 +121,24 @@ function firstLine(text) {
  * a syntax error in this repository has no gate at all.
  */
 function syntaxErrors(files) {
-  const out = [];
-  for (const file of files) {
-    const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8', env: ENV, timeout: 30000 });
-    if (r.status !== 0) {
-      out.push({ file: path.relative(root, file), error: String(r.stderr || '').split(/\r?\n/).find(Boolean) || 'parse error' });
-    }
+  return files.map(checkOne).filter(Boolean);
+}
+
+/**
+ * The syntax verdict for ONE file, or null when it parses.
+ *
+ * A file we could not even hand to `node --check` is reported as a problem:
+ * "unchecked" and "clean" must not look the same.
+ */
+function checkOne(file) {
+  const rel = path.relative(root, file);
+  try {
+    const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8', env: ENV, timeout: CHECK_TIMEOUT_MS });
+    if (r.status === 0) return null;
+    return { file: rel, error: String(r.stderr || '').split(/\r?\n/).find(Boolean) || 'parse error' };
+  } catch (error) {
+    return { file: rel, error: `could not run node --check: ${error.message}` };
   }
-  return out;
 }
 
 const files = sourceFiles();

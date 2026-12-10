@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fatalMkdir, tryWriteFile } from './safe-io.mjs';
 
 /**
  * Small value helpers: reading and writing JSON files, timestamps, NUL cleanup.
@@ -16,9 +17,17 @@ export function readJson(p) {
   }
 }
 
+/**
+ * Write JSON, failing loudly.
+ *
+ * Fatal on purpose: its callers persist the baseline, the run report and the
+ * quality status, and a file that silently did not get written makes every
+ * later reading of it describe a state that never existed.
+ */
 export function writeJson(p, value) {
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, `${JSON.stringify(value, null, 2)}\n`);
+  fatalMkdir(path.dirname(p));
+  const r = tryWriteFile(p, `${JSON.stringify(value, null, 2)}\n`);
+  if (!r.ok) throw new Error(`无法写入 ${p}（${r.error}）`);
 }
 
 export function stamp(date = new Date()) {

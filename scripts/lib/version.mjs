@@ -27,3 +27,16 @@ export function cmpVersion(a, b) {
 function parts(value) {
   return semverOf(value).split('.').map(Number);
 }
+
+/**
+ * A one-line description of a banner/metadata disagreement, or '' when they
+ * agree or one of them is missing.
+ *
+ * Equal versions are not a conflict, and neither is "only one answered": the
+ * point is to surface a REAL split install (two interpreters, two versions),
+ * not to warn on every tool that prints an unparseable banner.
+ */
+export function versionConflict(banner, metadata) {
+  if (!banner || !metadata || cmpVersion(banner, metadata) === 0) return '';
+  return `Python 元数据称 ${metadata}，但 PATH 上该工具自报 ${banner}（两处安装不一致）`;
+}

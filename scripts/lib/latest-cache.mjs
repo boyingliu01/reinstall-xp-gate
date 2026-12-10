@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOME } from './platform.mjs';
+import { tryMkdir, tryReadFile, tryWriteFile } from './safe-io.mjs';
 
 /**
  * A run-scoped cache for version lookups (issue #12).
@@ -93,20 +94,22 @@ function cacheFile() {
 }
 
 function readFile(file) {
+  // An unreadable cache is a cache miss, never an error: the caller's next step
+  // is to ask the registry, which is what a miss already means.
+  const read = tryReadFile(file);
+  if (!read.ok) return {};
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+    return JSON.parse(read.text) || {};
   } catch {
+    // A truncated or corrupted file is also a miss; it will be rewritten.
     return {};
   }
 }
 
 function writeFile(file, entries) {
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(entries)}\n`);
-  } catch {
-    // A cache that cannot be written is a cache that misses; never an error.
-  }
+  // A cache that cannot be written is a cache that misses; never an error.
+  tryMkdir(path.dirname(file));
+  tryWriteFile(file, `${JSON.stringify(entries)}\n`);
 }
 
 /**
@@ -121,10 +124,25 @@ function writeFile(file, entries) {
 export function remember(key, produce, now = Date.now()) {
   if (disabled) return { version: produce(), cached: false };
 
-  const file = cacheFile();
-  const hit = freshEntry(readFile(file)[key] || inMemory.get(key), now);
-  if (hit) return { version: hit.version, cached: true };
+  try {
+    return rememberInFile(key, produce, now);
+  } catch (error) {
+    // A cache layer must never be the reason a lookup fails: fall back to
+    // asking, and let the caller see an ordinary (uncached) answer.
+    return { version: produce(), cached: false, cacheError: error.message };
+  }
+}
 
+/** The cached path, separated so `remember` owns one guard around all of it. */
+function rememberInFile(key, produce, now) {
+  const file = cacheFile();
+  try {
+    const hit = freshEntry(readFile(file)[key] || inMemory.get(key), now);
+    if (hit) return { version: hit.version, cached: true };
+  } catch {
+    // A cache that cannot be READ is a miss; `store` below rewrites it.
+    inMemory.delete(key);
+  }
   return store(file, key, produce(), now);
 }
 
@@ -145,7 +163,12 @@ function store(file, key, version, now) {
   if (!version) return { version: '', cached: false };
   const fresh = { version, at: now };
   inMemory.set(key, fresh);
-  writeFile(file, { ...readFile(file), [key]: fresh });
+  try {
+    writeFile(file, { ...readFile(file), [key]: fresh });
+  } catch {
+    // Still in memory for the rest of this process; the disk copy is an
+    // optimisation for the next script, not a correctness requirement.
+  }
   return { version, cached: false };
 }
 

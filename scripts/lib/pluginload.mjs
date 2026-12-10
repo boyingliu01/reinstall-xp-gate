@@ -40,57 +40,74 @@ export const HMR_ENTRY = 'hmr';
  *   `startedAt` and `pluginMtime` are epoch milliseconds.
  * @returns {{verdict: LoadVerdict, detail: string}}
  */
+/**
+ * Decide whether the on-disk plugin is what the process is running.
+ *
+ * @param {{startedAt: number, pluginMtime: number, hmrEnabled: boolean}} input
+ *   `startedAt` and `pluginMtime` are epoch milliseconds.
+ * @returns {{verdict: LoadVerdict, detail: string}}
+ */
 export function pluginLoadVerdict({ startedAt, pluginMtime, hmrEnabled }) {
-  const rows = [
-    {
-      applies: () => !startedAt || !pluginMtime,
-      verdict: () => ({
-        verdict: 'unknown',
-        detail: '无法确定进程启动时间或插件写入时间，请人工确认',
-      }),
-    },
-    {
-      // The plugin predates the process, so the process read these exact files
-      // when it booted. This is the only case that can be asserted offline.
-      applies: () => pluginMtime <= startedAt,
-      verdict: () => ({
-        verdict: 'loaded',
-        detail: '插件写入早于进程启动，运行中的版本就是磁盘上的版本',
-      }),
-    },
-    {
-      // Newer than the process with HMR on. This does NOT mean it was picked up.
-      //
-      // Measured 2026-12-07: `dsh plugin add` upgraded the package on disk, HMR
-      // was enabled, and the running plugin still reported the OLD version --
-      // `dsh-hmr` only reloads on a profile RECOMPOSITION, and the docs are
-      // explicit: "manifest 通知仅在有序的 `dsh.profile.bundles` 列表变化时触发
-      // 重载". `dsh plugin add` bumps a version without touching that list, so
-      // nothing recomposed and nothing reloaded.
-      //
-      // The earlier revision reported this case as PASS with a comfortable
-      // "usually no restart needed" -- which is exactly the false confidence
-      // this project keeps hunting. It is now a WARN: the file changed after
-      // the process started and we did NOT observe a reload.
-      applies: () => hmrEnabled,
-      verdict: () => ({
-        verdict: 'hot-swappable',
-        detail: '插件晚于进程启动；HMR 仅在 profile 重新组合时替换，`dsh plugin add` 不保证触发。'
-          + '请用 delphi-review 的输出末尾 `plugin: X.Y.Z` 确认实际加载的版本',
-      }),
-    },
-    {
-      // Newer than the process and no HMR: nothing will load it but a restart.
-      applies: () => true,
-      verdict: () => ({
-        verdict: 'stale-needs-restart',
-        detail: '插件晚于进程启动且 HMR 未启用，需重启 DSH 才会加载',
-      }),
-    },
-  ];
-  const row = rows.find((r) => r.applies());
-  return row.verdict();
+  const row = LOAD_RULES.find((r) => r.applies(startedAt, pluginMtime, hmrEnabled));
+  return row.verdict(startedAt, pluginMtime, hmrEnabled);
 }
+
+/**
+ * The decision table: first row whose `applies()` holds decides.
+ *
+ * At module scope rather than inside the function because the table alone is
+ * 40 lines, which pushed `pluginLoadVerdict` one line over the 50-line ceiling.
+ * The rules have not changed -- only where they live -- and each row still
+ * carries the measurement that justifies it.
+ */
+const LOAD_RULES = [
+  {
+    applies: (startedAt, pluginMtime, hmrEnabled) => !startedAt || !pluginMtime,
+    verdict: () => ({
+      verdict: 'unknown',
+      detail: '无法确定进程启动时间或插件写入时间，请人工确认',
+    }),
+  },
+  {
+    // The plugin predates the process, so the process read these exact files
+    // when it booted. This is the only case that can be asserted offline.
+    applies: (startedAt, pluginMtime, hmrEnabled) => pluginMtime <= startedAt,
+    verdict: () => ({
+      verdict: 'loaded',
+      detail: '插件写入早于进程启动，运行中的版本就是磁盘上的版本',
+    }),
+  },
+  {
+    // Newer than the process with HMR on. This does NOT mean it was picked up.
+    //
+    // Measured 2026-12-07: `dsh plugin add` upgraded the package on disk, HMR
+    // was enabled, and the running plugin still reported the OLD version --
+    // `dsh-hmr` only reloads on a profile RECOMPOSITION, and the docs are
+    // explicit: "manifest 通知仅在有序的 `dsh.profile.bundles` 列表变化时触发
+    // 重载". `dsh plugin add` bumps a version without touching that list, so
+    // nothing recomposed and nothing reloaded.
+    //
+    // The earlier revision reported this case as PASS with a comfortable
+    // "usually no restart needed" -- which is exactly the false confidence
+    // this project keeps hunting. It is now a WARN: the file changed after
+    // the process started and we did NOT observe a reload.
+    applies: (startedAt, pluginMtime, hmrEnabled) => hmrEnabled,
+    verdict: () => ({
+      verdict: 'hot-swappable',
+      detail: '插件晚于进程启动；HMR 仅在 profile 重新组合时替换，`dsh plugin add` 不保证触发。'
+        + '请用 delphi-review 的输出末尾 `plugin: X.Y.Z` 确认实际加载的版本',
+    }),
+  },
+  {
+    // Newer than the process and no HMR: nothing will load it but a restart.
+    applies: (startedAt, pluginMtime, hmrEnabled) => true,
+    verdict: () => ({
+      verdict: 'stale-needs-restart',
+      detail: '插件晚于进程启动且 HMR 未启用，需重启 DSH 才会加载',
+    }),
+  },
+
+];
 
 /** Map a load verdict onto this project's check statuses. */
 export function loadStatus(verdict) {
