@@ -221,3 +221,31 @@ test('a home holding only settings.json is self-written, not a sign of use', () 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// The canonical copy is not a distribution target.
+//
+// MEASURED 2026-12-10: `~/.local/share/xp-gate/skills/reinstall-xp-gate` came
+// back after being deleted, at the version of an EARLIER install. It is the
+// fifth copy: no agent loads it, and `INSTALL_ROOTS` does not name it. It can
+// still be READ (as a version comparison source), but nothing may write it --
+// otherwise every install re-creates the duplicate the 1+N model removed.
+// ---------------------------------------------------------------------------
+
+test('the canonical copy is never an install target', () => {
+  const canonical = under('.local', 'share', 'xp-gate', 'skills');
+  assert.equal(isInstallTarget({ live: true, dir: canonical }), false,
+    'the canonical store must not receive a copy, however live it looks');
+  assert.equal(INSTALL_ROOTS.has(relToHome(canonical)), false, 'and must not be listed as one');
+});
+
+test('install and reinstall both route distribution through the named set', () => {
+  // Source-level, because both scripts run top-level side effects and cannot be
+  // imported. A regression here re-creates the fifth copy silently.
+  for (const file of ['scripts/install.mjs', 'scripts/reinstall.mjs']) {
+    const src = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.match(src, /isInstallTarget/, `${file} must filter by the named set`);
+    assert.doesNotMatch(src, /roots\.filter\(\(r\) => r\.live\)/,
+      `${file} must not fall back to "everything live"`);
+  }
+});
