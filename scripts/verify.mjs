@@ -34,6 +34,11 @@ function add(name, status, detail) {
   checks.push({ name, status, detail });
 }
 
+/** An epoch-ms timestamp a human can compare at a glance, or a marker for "unknown". */
+function formatMs(ms) {
+  return ms ? new Date(ms).toISOString().replace('T', ' ').slice(0, 19) : '(不可读)';
+}
+
 /** The value of `--flag value`, or ''. */
 function argValue(flag) {
   const at = args.indexOf(flag);
@@ -358,6 +363,11 @@ else {
   // process started -- see lib/pluginload.mjs for what that can and cannot prove.
   const runtime = readRuntimeState({ home: HOME, readFileSync: fs.readFileSync });
   if (runtime.pid) {
+    // ONE target, deliberately: `package.json` is what changes with a version.
+    // The plugin DIRECTORY's mtime does not -- a pnpm store hardlink keeps the
+    // original timestamp -- so measuring the directory instead flipped this
+    // verdict for the same pid between two runs (issue #11, measured
+    // 2026-12-09: WARN then PASS on pid 1334520).
     const pluginMtime = Math.max(...dshHits.map((h) => {
       try { return fs.statSync(h.file).mtimeMs; } catch { return 0; }
     }));
@@ -366,8 +376,11 @@ else {
       pluginMtime,
       hmrEnabled: isHmrEnabled(runtime),
     });
+    // Both raw values are printed: a verdict nobody can check is a verdict
+    // nobody should trust, and these two numbers are all the evidence there is.
     add('dsh plugin loaded', loadStatus(load.verdict),
-      `pid ${runtime.pid}: ${load.detail}`);
+      `pid ${runtime.pid}: ${load.detail}`
+      + `（进程启动 ${formatMs(runtime.startedAt)}，插件 package.json ${formatMs(pluginMtime)}）`);
   } else {
     add('dsh plugin loaded', 'SKIP', '未找到 ~/.dsh/web.pid —— 当前不是 DSH web 会话');
   }

@@ -90,3 +90,52 @@ test('startTimeMs parses a real /proc entry', () => {
   assert.ok(ms > 0, 'must resolve a real process start');
   assert.ok(ms <= Date.now(), 'start cannot be in the future');
 });
+
+// ---------------------------------------------------------------------------
+// Issue #11: the same pid reported WARN then PASS between two runs.
+//
+// Measured 2026-12-09, verbatim from the session log:
+//   WARN dsh plugin loaded  pid 1334520: 插件晚于进程启动…
+//   PASS dsh plugin loaded  pid 1334520: 插件写入早于进程启动…
+//
+// Root cause: the two readings measured DIFFERENT things. `dsh plugin` (the
+// version check) reads `.../dsh-plugin-xp-gate/package.json`; `dsh plugin
+// loaded` compared the plugin DIRECTORY's mtime against the process start. A
+// pnpm store hardlink keeps the original timestamp, so the directory can look
+// much older than the package.json inside it -- and the verdict flips with the
+// target, not with the facts.
+//
+// There is one truth here: package.json is the file that changes with a
+// version, so it is the one measurement, in both places.
+// ---------------------------------------------------------------------------
+
+test('a directory mtime older than the process does not overrule a newer package.json', () => {
+  // The exact fixture from the issue: start = T, package.json = T + 1h,
+  // directory = T - 1h. Only the package.json reading is used, so the verdict
+  // must be "the disk changed after the process started", every time.
+  const T = 1_000_000_000_000;
+  const packageJsonMtime = T + 60 * 60 * 1000;
+  const directoryMtime = T - 60 * 60 * 1000;
+  const r = pluginLoadVerdict({ startedAt: T, pluginMtime: packageJsonMtime, hmrEnabled: false });
+  assert.equal(r.verdict, 'stale-needs-restart', 'a newer package.json means a restart is needed');
+  assert.notEqual(r.verdict, 'loaded', 'and the stale directory mtime must not win');
+  // The directory mtime is not part of the decision at all.
+  assert.equal(pluginLoadVerdict({ startedAt: T, pluginMtime: directoryMtime, hmrEnabled: false }).verdict, 'loaded',
+    'the directory reading would have said the opposite -- which is why it is not what is measured');
+});
+
+test('the same inputs always produce the same verdict', () => {
+  // The minimal reproduction from the issue: two calls, one pid, one answer.
+  const input = { startedAt: 1_000_000_000_000, pluginMtime: 1_000_003_600_000, hmrEnabled: true };
+  const first = pluginLoadVerdict({ ...input });
+  const second = pluginLoadVerdict({ ...input });
+  assert.deepEqual(first, second);
+});
+
+test('an unreadable /proc degrades to unknown, never to loaded', () => {
+  // Non-Linux, or no permission to read /proc: 0 is what readRuntimeState
+  // returns, and "unknown" must not be reachable as a PASS.
+  const r = pluginLoadVerdict({ startedAt: 0, pluginMtime: 1_000_000_000_000, hmrEnabled: true });
+  assert.equal(r.verdict, 'unknown');
+  assert.notEqual(loadStatus(r.verdict), 'PASS');
+});
