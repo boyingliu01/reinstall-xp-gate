@@ -19,6 +19,7 @@ const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const asJson = args.includes('--json');
 const checkBinaries = args.includes('--check-binaries');
+const network = args.includes('--network');
 const checks = [];
 
 // Issue #12: version lookups are idempotent within a round, and the round is a
@@ -115,10 +116,48 @@ if (!hooksPath) {
  * hide a real misconfiguration on a machine that DOES use OpenCode -- which is
  * why the branch is gated on the CLI actually being absent.
  */
+/**
+ * Is this doctor WARN about a NEWER RELEASE existing, rather than a fault?
+ *
+ * Such a line does not describe a broken install: it says a package has an
+ * update, which is maintenance, not a verification result. Folding it into the
+ * WARN count made `verify` permanently amber on a correct machine, which is the
+ * fastest way to teach an operator to ignore the whole column.
+ *
+ * Reported as INFO instead, and only raised to WARN by `--network` -- the same
+ * distinction the tool report draws between `outdated` (act) and `advisory`
+ * (informational), and the rule that "newer or equal is fine".
+ */
+function isFreshnessAdvisory(check) {
+  return /version freshness|latest \d|有新版本|update available/i.test(`${check.name} ${check.detail}`);
+}
+
 function isVacuousForMissingAgent(check) {
   return /TUI registration/i.test(String(check.name)) && !agentInstalled('OpenCode');
 }
 
+/**
+ * `doctor` is run in full, every time (issue #9, decided).
+ *
+ * WHAT WAS MEASURED, AND WHY THE OBVIOUS FIX WAS REJECTED
+ * -------------------------------------------------------
+ *   doctor with its plugin-freshness probe needing the network : 6.7 s
+ *   doctor with that probe cached (pure local work)             : 3.8-4.1 s
+ *   `verify` total, and everything in it EXCEPT doctor          : 0.199 s
+ *
+ * So verify spends most of its time inside doctor, much of it on two ADVISORY
+ * probes -- "a newer release exists" and "the OpenCode plugin has an update" --
+ * that change no verdict.
+ *
+ * Cutting doctor short with a timeout would have made `--quick` fast, and was
+ * rejected: on a slow machine it silently drops doctor's FAIL detail, which is
+ * the part of the report that matters. Re-implementing doctor's offline checks
+ * inside verify was rejected too -- that is duplication, and it drifts.
+ *
+ * What is fixed instead is the DIAGNOSIS: a freshness line is no longer counted
+ * as a fault (see `isFreshnessAdvisory`). `verify --quick` therefore stays
+ * honest about what it checked and reports the version-only findings as INFO.
+ */
 const doctor = xpJson(['doctor', '--json'], { timeout: XP_GATE_SLOW_OP_TIMEOUT_MS });
 if (!doctor.json?.checks) {
   add('doctor', 'FAIL', `doctor --json 无输出: ${String(doctor.stderr || '').slice(0, 200)}`);
@@ -126,7 +165,15 @@ if (!doctor.json?.checks) {
   const fails = doctor.json.checks
     .filter((c) => String(c.status).toUpperCase() === 'FAIL')
     .filter((c) => !isVacuousForMissingAgent(c));
-  const warns = doctor.json.checks.filter((c) => String(c.status).toUpperCase() === 'WARN');
+  const allWarns = doctor.json.checks.filter((c) => String(c.status).toUpperCase() === 'WARN');
+  const fresh = allWarns.filter(isFreshnessAdvisory);
+  const warns = allWarns.filter((c) => !isFreshnessAdvisory(c));
+  if (fresh.length) {
+    // Named, never silently dropped -- and never counted as a fault.
+    const detail = fresh.map((c) => `${c.name}: ${c.detail}`).join(' | ');
+    if (network) add('doctor (freshness)', 'WARN', detail);
+    else add('doctor (freshness)', 'INFO', `${detail}——仅提示有更新，不影响验收；--network 视为 WARN`);
+  }
   const dropped = doctor.json.checks
     .filter((c) => String(c.status).toUpperCase() === 'FAIL')
     .filter((c) => isVacuousForMissingAgent(c));
