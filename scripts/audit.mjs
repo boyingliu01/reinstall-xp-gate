@@ -43,7 +43,7 @@ if (has('--help') || has('-h')) {
   --json     Machine-readable output
 
 Exit code 1 if any check fails.`);
-  process.exit(0);
+  process.exitCode = 0;
 }
 
 const wantStatic = !has('--gates');
@@ -179,15 +179,18 @@ if (wantGates) {
   if (!result.blindSpot.ok) result.ok = false;
 }
 
+// `process.exit()` does not wait for a pipe to drain. MEASURED 2026-12-10:
+// the `--json` document is large enough that a reader used to receive it cut
+// mid-key, and `audit` then reported its own layer as unparseable. See
+// hp-gate.mjs for the full measurement.
 if (has('--json')) {
   console.log(JSON.stringify(result, null, 2));
-  process.exit(result.ok ? 0 : 1);
+} else {
+  if (result.static) printStatic(result.static);
+  if (result.gates) printGates(result.gates);
+  if (result.blindSpot) printBlindSpot(result.blindSpot);
+
+  console.log('');
+  item(result.ok ? MARK.PASS : MARK.FAIL, result.ok ? 'audit passed' : 'audit FAILED');
 }
-
-if (result.static) printStatic(result.static);
-if (result.gates) printGates(result.gates);
-if (result.blindSpot) printBlindSpot(result.blindSpot);
-
-console.log('');
-item(result.ok ? MARK.PASS : MARK.FAIL, result.ok ? 'audit passed' : 'audit FAILED');
-process.exit(result.ok ? 0 : 1);
+process.exitCode = result.ok ? 0 : 1;

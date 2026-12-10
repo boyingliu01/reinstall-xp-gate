@@ -172,4 +172,14 @@ if (asJson) {
 
 const ok = report.violations.length === 0 && syntax.length === 0 && !scanBroken;
 if (!asJson) console.log(`\n  ${ok ? '✓ hp-gate passed' : '✗ hp-gate failed'}\n`);
-process.exit(ok ? 0 : 1);
+// `process.exit()` does NOT wait for a pipe to drain. MEASURED 2026-12-10:
+// `--json` writes 162 KB, and through `spawnSync(..., {encoding:'utf8'})` the
+// child exited with status 0 after 146176 bytes -- valid-looking output cut
+// mid-key. `audit --gates` then reported "hp-gate output not parseable" and
+// Layer 3 FAILED on a tree where lizard found nothing wrong. Writing to a FILE
+// redirect worked (the OS flushes it), which is what made this look
+// intermittent.
+//
+// `process.exitCode` lets Node exit on its own once stdout is flushed; the
+// status is identical and the output is complete.
+process.exitCode = ok ? 0 : 1;

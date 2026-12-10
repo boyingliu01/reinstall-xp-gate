@@ -111,7 +111,10 @@ function main() {
     // pass and reported a tree with a CCN-22 function as compliant.
     console.error('coverage: node produced no per-file rows -- cannot report a percentage');
     console.error(out.split(/\r?\n/).slice(-15).join('\n'));
-    process.exit(1);
+    // exitCode, not exit(): consistent with the success path below, and the
+    // stderr report above must reach the reader before the process goes away.
+    process.exitCode = 1;
+    return;
   }
 
   const worst = rows.reduce((a, b) => (a.lines <= b.lines ? a : b));
@@ -131,7 +134,8 @@ function main() {
 
   // The test run itself failing must fail this step too; the coverage gate is not
   // a substitute for the suite.
-  process.exit(exitCode !== 0 || summary.total.lines.pct < LINE_FLOOR ? 1 : 0);
+  // See hp-gate.mjs: exit() can truncate a piped --json document.
+  process.exitCode = exitCode !== 0 || summary.total.lines.pct < LINE_FLOOR ? 1 : 0;
 }
 
 // Importing this module must be side-effect free: tests/coverage.test.mjs needs

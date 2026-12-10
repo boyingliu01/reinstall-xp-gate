@@ -425,4 +425,6 @@ if (asJson) {
   else console.log('  结论：存在 FAIL，按上面 detail 修复后重跑 verify。');
 }
 
-process.exit(checks.some((c) => c.status === 'FAIL') ? 1 : 0);
+// `process.exit()` does not wait for stdout to drain; `--json` is large
+// enough that a pipe reader used to receive a truncated document.
+process.exitCode = checks.some((c) => c.status === 'FAIL') ? 1 : 0;

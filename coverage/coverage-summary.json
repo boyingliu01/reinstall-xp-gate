@@ -1,16 +1,16 @@
 {
   "total": {
     "lines": {
-      "pct": 93.29
+      "pct": 92.92
     },
     "branches": {
-      "pct": 90.94
+      "pct": 89.73
     },
     "functions": {
-      "pct": 91.61
+      "pct": 91.2
     },
     "statements": {
-      "pct": 93.29
+      "pct": 92.92
     }
   },
   "check.mjs": {
@@ -29,7 +29,7 @@
   },
   "coverage.mjs": {
     "lines": {
-      "pct": 67.86
+      "pct": 65.97
     },
     "branches": {
       "pct": 83.33
@@ -38,7 +38,21 @@
       "pct": 70
     },
     "statements": {
-      "pct": 67.86
+      "pct": 65.97
+    }
+  },
+  "hp-gate.mjs": {
+    "lines": {
+      "pct": 82.7
+    },
+    "branches": {
+      "pct": 50
+    },
+    "functions": {
+      "pct": 77.78
+    },
+    "statements": {
+      "pct": 82.7
     }
   },
   "agent-paths.mjs": {

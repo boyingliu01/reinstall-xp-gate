@@ -4,6 +4,90 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-10
+
+Closes the nine open issues (#7-#16). Every number below was measured on this
+machine, before and after, and the measurements are in the commit messages.
+
+### Fixed
+
+- **The tool report described a build the gate never runs (#7).** `pythonBin()`
+  is the first `python` on PATH; the gate runs whatever the tool's shebang
+  names. Measured: lizard reported 1.26.1 while the gate executed 1.25.1, and
+  semgrep 1.188.0 against 1.183.0. `upgradeTool` had the same defect one step
+  further on: it upgraded the interpreter the gate does not use and reported
+  success. Both now follow the shebang, and `upgradePip` names the interpreter
+  it touched and fails loudly instead of silently falling back.
+- **`detect` spent 8.1 s asking tools their version (#7).** `versionLine` tried
+  `--version`, `-v`, `-V` and a bare `version` until one answered. Measured per
+  flag: `semgrep -v` runs 1074 rules (4.6 s) and `semgrep version` is taken as a
+  scan target (4.4 s, "Invalid scanning root"). Only `--version` is tried now:
+  detect 8078 ms -> 4601 ms.
+- **GitHub answers depended on whether a credential was used (#8).** Anonymous
+  REST is capped at 60/h and was measured exhausted while `gh api` had 4944
+  left, so all three binary tools reported `unverified` forever. They now use
+  `gh api` / `GH_TOKEN` first, and a 403 rate-limit is reported as a QUOTA with
+  its reset time and the command to fix it -- not as "network unreachable".
+- **A newer release existing counted as a verification fault (#9).** `verify`
+  was permanently amber on a correct machine for two advisory probes that change
+  no verdict. They are now `INFO`, raised to `WARN` only by `--network`.
+- **`dsh plugin loaded` could not be checked (#11).** The verdict is unchanged,
+  but it now prints both raw timestamps it was derived from, and the issue's
+  fixture (package.json newer than the process, directory older) is pinned:
+  one measurement, one answer, the same answer twice.
+
+### Changed
+
+- **Installation writes to a NAMED set of agents (1+N).** Measured: seven copies
+  of this skill on one machine -- four real agents plus the upstream source
+  repo, a canonical copy no agent loads, and a CLI uninstalled long ago. Each
+  was a full git checkout frozen on the same commit. `INSTALL_ROOTS` decides who
+  gets a copy, liveness is judged by the CLI/app rather than a directory mtime
+  the installer itself refreshes, and `copyTree` no longer carries `.git`,
+  `.xp-gate/` or the quality history into an installation.
+- **Version lookups are cached for one run (#12)**, in the run directory so the
+  several scripts of a round share them. Bounded on four sides (one run, a
+  5-minute TTL, failures never cached, `--no-cache`); `--prefer-online` still
+  applies on every miss.
+- **Binary tools are `advisory` by default (#14).** Measured 206 s of hadolint
+  download for a number that changes no gate verdict -- Gate 8 runs the gitleaks
+  bundled in xp-gate's own package. `--check-binaries` opts back in.
+- **`reinstall --apply` reuses its own baseline doctor (#15)**, removing one
+  doctor subprocess (3.8-6.7 s) per reinstall. Measured: the final verify drops
+  from 6.2 s to 215 ms. The reuse is labelled; a result measured earlier is not
+  a result measured now.
+- **`reinstall` rebuilds only when the version changes (#10).** Equal versions
+  skip the destructive stages unless `--force`. Conservative: an unknown latest
+  version, a version mismatch in either direction, or no install at all still
+  rebuilds.
+
+### Added
+
+- **`npm run check` tiers the verification by what changed (#16).** Measured: one
+  round ran the full suite four times (394 s) to validate two small changes.
+  Documentation changes run nothing, test-only changes run just those files,
+  library changes run the full suite plus hp-gate, entry scripts add the gray
+  box, and `--full` adds mutation. A mixed change takes the strictest tier.
+- `scripts/lib/github.mjs` (channels and failure diagnoses), `scripts/lib/latest-cache.mjs`,
+  `scripts/check.mjs`, and tests for each.
+
+### Fixed (tooling)
+
+- **A mutation run killed part-way left an injected defect in the sources.**
+  Measured 2026-12-10: `backups.mjs` was found holding
+  `stampedNames(root).slice(keep)` -- which deletes every agent's backups
+  instead of the oldest per agent -- sitting in the working tree as ordinary
+  work. The runner now records what it is about to change and restores it on
+  SIGINT/SIGTERM/SIGHUP, and repairs a stale marker at startup.
+
+### Known limitation
+
+`verify --quick` remains about 4 s, not the "< 2 s" issue #9 asked for. The
+remainder is doctor's own local work (measured 3.8-4.1 s steady, not the 1.8 s
+seen in one quiet window). Reaching 2 s would require re-implementing doctor's
+offline checks inside verify, which is duplication by definition; the
+freshness-probe cost was removed instead.
+
 ## [2.0.4] - 2026-12-09
 
 > **进入仓库的方式（补记）**：2.0.3 与 2.0.4 是先在安装副本
