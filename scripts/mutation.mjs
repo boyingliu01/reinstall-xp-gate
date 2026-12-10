@@ -60,6 +60,81 @@ function runSuite() {
   return { failed: parseFailCount(out), out, status: r.status };
 }
 
+/**
+ * A mutation left in place by an INTERRUPTED run poisons everything after it.
+ *
+ * MEASURED 2026-12-10: a run interrupted part-way left
+ * `backups.mjs::pruneBackups` holding the injected `stampedNames(root).slice(keep)`
+ * -- a real defect that deletes every agent's backups instead of the oldest per
+ * agent. It sat in the working tree looking like ordinary work, and the next
+ * commit would have carried it. The `finally` below restores a file when the
+ * LOOP throws; nothing restores it when the PROCESS is killed.
+ *
+ * So the run now records what it is about to change and restores it on the way
+ * out, including on SIGINT/SIGTERM, and it refuses to start if a previous
+ * interrupted run left a marker behind.
+ */
+const STATE_DIR = path.join(root, '.mutation-state');
+const STATE_FILE = path.join(STATE_DIR, 'in-progress.json');
+
+function restoreFromState() {
+  let state = null;
+  try {
+    state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    return false;
+  }
+  let restored = 0;
+  for (const [file, contents] of Object.entries(state.files || {})) {
+    try {
+      fs.writeFileSync(path.join(root, file), contents, 'utf8');
+      restored += 1;
+    } catch {
+      // Report below; a failed restore is exactly what the guard is for.
+    }
+  }
+  fs.rmSync(STATE_FILE, { force: true });
+  fs.rmSync(STATE_DIR, { recursive: true, force: true });
+  console.log(`mutation: restored ${restored} file(s) from an interrupted run`);
+  return true;
+}
+
+/** Record the original text of a file before it is mutated. */
+function noteOriginal(file, contents) {
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  let state = { files: {} };
+  try {
+    state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    // No state yet: start one.
+  }
+  state.files[file] = contents;
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state), 'utf8');
+}
+
+function clearOriginal(file) {
+  try {
+    const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    delete state.files[file];
+    if (Object.keys(state.files).length === 0) fs.rmSync(STATE_DIR, { recursive: true, force: true });
+    else fs.writeFileSync(STATE_FILE, JSON.stringify(state), 'utf8');
+  } catch {
+    // Nothing recorded is the desired end state.
+  }
+}
+
+// A previous run that died here left mutated sources behind: put them back
+// before doing anything else, so this run starts from the user's code.
+restoreFromState();
+
+// Ctrl-C is the way this actually happens; restore before exiting.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    restoreFromState();
+    process.exit(130);
+  });
+}
+
 const results = [];
 
 for (const m of MUTATIONS) {
@@ -72,6 +147,7 @@ for (const m of MUTATIONS) {
   }
 
   try {
+    noteOriginal(m.file, original);
     fs.writeFileSync(abs, original.replace(m.from, m.to), 'utf8');
     const { failed, out, status } = runSuite();
     if (failed < 0) {
@@ -90,6 +166,7 @@ for (const m of MUTATIONS) {
     // Unconditional: a surviving mutation left in place would poison every
     // later run and any commit made in between.
     fs.writeFileSync(abs, original, 'utf8');
+    clearOriginal(m.file);
   }
 }
 

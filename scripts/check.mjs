@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+/**
+ * Pick the checks a change actually needs, from the files it touches (issue #16).
+ *
+ * WHY THIS EXISTS, MEASURED
+ * -------------------------
+ * A round that changed two small things ran the full suite FOUR times (394 s),
+ * two of them on a tree where nothing had changed, plus mutation 4x, audit 5x
+ * and hp-gate 6x. Verification cost was independent of change size, which
+ * systematically teaches everyone to verify less -- in the one tool whose whole
+ * point is that verification is not optional.
+ *
+ * The measurements behind the tiers (2026-12-09, this repository):
+ *
+ *   full suite (`node --test`)      6-7 s   (once measured 190 s in a loaded run)
+ *   one test file                     0.16 s
+ *   hp-gate                         4.5 s
+ *   audit --gates (gray box)        ~5 s
+ *   mutation                        145 s
+ *
+ * The expensive parts are `mutation` (does the suite catch an injected defect)
+ * and the gray-box `audit --gates`; a full unit-test run is NOT the expensive
+ * part. So the tiers are cut where the cost actually jumps.
+ *
+ * WHAT IT IS NOT
+ * --------------
+ * This does not skip verification: it is the same "no skipping" rule with the
+ * cost matched to the change. `--full` runs everything, and a change to a
+ * production module always gets the full suite -- only documentation changes
+ * are allowed to run nothing.
+ *
+ * Usage:
+ *   node scripts/check.mjs                 # pick the tier from `git status`
+ *   node scripts/check.mjs --full          # everything, including mutation
+ *   node scripts/check.mjs --dry-run       # print the plan, run nothing
+ *   node scripts/check.mjs --base origin/main   # diff against a ref instead
+ */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const has = (flag) => argv.includes(flag);
+const valueOf = (flag) => {
+  const at = argv.indexOf(flag);
+  return at >= 0 ? argv[at + 1] || '' : '';
+};
+
+/**
+ * The tiers, cheapest first.
+ *
+ * A file is assigned the tier of the LAST row that matches, so the list reads
+ * from "least scrutiny" to "most", and a path that matches several rows gets
+ * the strictest one. Order is therefore part of the meaning.
+ */
+const TIERS = [
+  {
+    id: 'none',
+    why: '只改文档：没有可执行的检查',
+    match: (files) => files.every((f) => /\.(md|txt)$/i.test(f)),
+  },
+  {
+    id: 'tests',
+    why: '只改测试：只跑改动的测试文件',
+    match: (files) => files.every((f) => f.startsWith('tests/')),
+  },
+  {
+    id: 'lib',
+    why: '改脚本库：全量测试 + hp-gate',
+    match: (files) => files.some((f) => f.startsWith('scripts/lib/')) && !files.some(isEntryScript),
+  },
+  {
+    id: 'entry',
+    why: '改入口脚本：全量测试 + hp-gate + 灰盒 audit',
+    match: (files) => files.some(isEntryScript),
+  },
+  {
+    id: 'full',
+    why: '发版级：全部 + mutation',
+    match: () => has('--full'),
+  },
+];
+
+/** Entry points: they shell out and mutate the machine, so the gray box runs. */
+function isEntryScript(file) {
+  return /^scripts\/[^/]+\.mjs$/.test(file) && !file.startsWith('scripts/lib/');
+}
+
+/** Files this change touches: working tree + staged, or a ref diff. */
+function changedFiles() {
+  const base = valueOf('--base');
+  const args = base ? ['diff', '--name-only', base] : ['status', '--porcelain', '--untracked-files=all'];
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  if (r.status !== 0) return { files: [], error: String(r.stderr || '').trim() };
+  const lines = String(r.stdout || '').split('\n').filter(Boolean);
+  // `git status --porcelain` prefixes two status columns and a space.
+  return { files: lines.map((line) => (base ? line : line.slice(3)).trim()).filter(Boolean), error: '' };
+}
+
+/**
+ * What each tier adds on top of "a test run".
+ *
+ * As a table because the same thing spelled as a chain of conditions measured
+ * CCN 10 against this project's ceiling of 5, and because "which tier runs what"
+ * is precisely the decision this file exists to make legible.
+ */
+const TIER_CHECKS = {
+  none: { tests: false, extra: [] },
+  tests: { tests: true, extra: [] },
+  lib: { tests: true, extra: [['script', 'scripts/hp-gate.mjs']] },
+  entry: { tests: true, extra: [['script', 'scripts/hp-gate.mjs'], ['script', 'scripts/audit.mjs', '--gates']] },
+  full: {
+    tests: true,
+    extra: [['script', 'scripts/hp-gate.mjs'], ['script', 'scripts/audit.mjs', '--gates'], ['script', 'scripts/mutation.mjs']],
+  },
+};
+
+/** The commands a tier runs, in order. */
+export function planFor(tier, files) {
+  const spec = TIER_CHECKS[tier] || TIER_CHECKS.entry;
+  const testFiles = files.filter((f) => /^tests\/.*\.test\.mjs$/.test(f));
+  const onlyTests = tier === 'tests' && testFiles.length > 0;
+  return { commands: [...(spec.tests ? [testCommand(onlyTests, testFiles)] : []), ...spec.extra], onlyTests };
+}
+
+/** The test-run command: a single file when that is all that changed. */
+function testCommand(onlyTests, testFiles) {
+  return onlyTests ? ['--test', ...testFiles] : ['--test', 'all'];
+}
+
+/** Choose the strictest tier whose condition holds. */
+export function chooseTier(files) {
+  if (!files.length) return { id: 'none', why: '没有改动：无需检查' };
+  return [...TIERS].reverse().find((t) => t.match(files)) || { id: 'entry', why: '无法归类，按入口脚本处理' };
+}
+
+/** Run one planned command; returns true on success. */
+function runOne(command) {
+  const [kind, ...rest] = command;
+  if (kind === '--test') {
+    if (rest[0] === 'all') {
+      const files = fs.readdirSync(path.join(root, 'tests'))
+        .filter((f) => f.endsWith('.test.mjs'))
+        .map((f) => path.join('tests', f));
+      return run(`node --test ${files.length} file(s)`, process.execPath, ['--test', ...files]);
+    }
+    return run(`node --test ${rest.join(' ')}`, process.execPath, ['--test', ...rest]);
+  }
+  return run(`node ${rest.join(' ')}`, process.execPath, rest);
+}
+
+/** The plan, in the one place that decides what a reader sees. */
+function printPlan(tier, files, plan) {
+  console.log(`\n=== check：改动 ${files.length} 个文件 → 档位 ${tier.id} ===`);
+  console.log(`  ${tier.why}`);
+  for (const f of files.slice(0, 20)) console.log(`    ${f}`);
+  if (files.length > 20) console.log(`    … 另有 ${files.length - 20} 个`);
+  console.log(`  计划 ${plan.commands.length} 项检查`);
+  for (const c of plan.commands) console.log(`    ${c.join(' ')}`);
+}
+
+function run(label, cmd, args) {
+  console.log(`\n▶ ${label}`);
+  const r = spawnSync(cmd, args, { cwd: root, stdio: 'inherit' });
+  if (r.status !== 0) console.log(`✗ ${label} 失败（退出码 ${r.status}）`);
+  return r.status === 0;
+}
+
+function main() {
+  const { files, error } = changedFiles();
+  if (error) {
+    console.error(`check: 无法读取改动文件：${error}`);
+    process.exit(1);
+  }
+  const tier = chooseTier(files);
+  const plan = planFor(tier.id, files);
+  printPlan(tier, files, plan);
+  if (has('--dry-run')) return 0;
+  for (const command of plan.commands) {
+    if (!runOne(command)) return 1;
+  }
+  console.log(`\n✓ check 通过（档位 ${tier.id}）`);
+  return 0;
+}
+
+// Importing this module must be side-effect free: `tests/check.test.mjs` needs
+// `chooseTier`/`planFor`, and a bare import used to run the whole plan (the
+// same trap `coverage.mjs` documents for its own parsers).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exit(main());
+}

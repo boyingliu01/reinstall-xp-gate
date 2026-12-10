@@ -20,3 +20,6 @@ reinstall-runs/
 # tree it ships with.
 coverage/*
 !coverage/coverage-summary.json
+
+# mutation runner: in-progress marker, restored on exit
+.mutation-state/

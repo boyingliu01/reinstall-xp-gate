@@ -303,7 +303,36 @@ function branchy(n){ if.. if.. return -1 }          -> 5,3,25,...    CCN 3，tok
 
 `tests/ccn.test.mjs` 对三个数值列各钉了一条测试，这样这个错法不会再悄悄回来。
 
-改这个 skill 的代码后跑 `node scripts/mutation.mjs`：往生产代码注入 16 个已知缺陷，
+### 改完跑什么：`npm run check`（不要凭感觉全量跑）
+
+**验证成本必须跟改动规模匹配。** 实测：一轮为验证两处小改动跑了 **4 次全量测试（394 s）**，
+其中 2 次树里什么都没改；`mutation` 4 次、`audit` 5 次、`hp-gate` 6 次。代价与改动无关，
+结果就是让人**少验证**——而这套工具存在的理由恰恰是「不许跳过验证」。
+
+```bash
+npm run check                 # 按 git status 自动选档
+npm run check -- --dry-run    # 只看会跑什么
+npm run check -- --full       # 发版级：加 mutation
+npm run check -- --base origin/main
+```
+
+| 改动范围 | 跑什么 | 实测代价 |
+|---|---|---|
+| 只改 `*.md` | 什么都不跑 | 0 |
+| 只改 `tests/` | **只跑改动的测试文件** | 0.16 s / 文件 |
+| 改 `scripts/lib/*.mjs` | 全量测试 + `hp-gate` | ~7 s + 4.5 s |
+| 改 `scripts/*.mjs`（入口） | 再加 `audit --gates` 灰盒 | +5 s |
+| 发版前 | 再加 `mutation` | +145 s |
+
+**重的是 `mutation` 与灰盒 `audit`，不是单元测试。** 分级砍的是前者。
+混改动取**最严**的一档：不能让一个文档改动把同一次提交里的库改动藏起来。
+
+**`mutation` 被 Ctrl-C 会留下被注入缺陷的源码。** 实测发生过：`backups.mjs` 的
+`pruneBackups` 停在 `stampedNames(root).slice(keep)`——一个会删掉所有 agent 备份的真实缺陷，
+就躺在工作树里等着被提交。现在 `mutation.mjs` 会在启动时检查 `.mutation-state/` 并自动
+还原，同时在 SIGINT/SIGTERM 上恢复后退出。
+
+改这个 skill 的代码后跑 `node scripts/mutation.mjs`：往生产代码注入 20 个已知缺陷，
 全部必须被测试抓到。全绿只证明「测试和代码看法一致」，不证明「代码错了测试会知道」——
 第一版 `pruneDeadRoots` 的测试就是这么假通过的。`error` 单独作为一种结果，避免
 「测试跑不起来」被误报成「变异存活」；`SKIPPED`（锚点过期）同样单独报告，

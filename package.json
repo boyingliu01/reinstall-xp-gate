@@ -18,7 +18,8 @@
     "verify": "node scripts/verify.mjs",
     "audit": "node scripts/audit.mjs",
     "hp-gate": "node scripts/hp-gate.mjs",
-    "mutation": "node scripts/mutation.mjs"
+    "mutation": "node scripts/mutation.mjs",
+    "check": "node scripts/check.mjs"
   },
   "files": [
     "SKILL.md",

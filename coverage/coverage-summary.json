@@ -1,16 +1,30 @@
 {
   "total": {
     "lines": {
-      "pct": 93.88
+      "pct": 93.16
     },
     "branches": {
-      "pct": 92.93
+      "pct": 92.81
     },
     "functions": {
-      "pct": 91.04
+      "pct": 90.42
     },
     "statements": {
-      "pct": 93.88
+      "pct": 93.16
+    }
+  },
+  "check.mjs": {
+    "lines": {
+      "pct": 70.98
+    },
+    "branches": {
+      "pct": 89.29
+    },
+    "functions": {
+      "pct": 71.43
+    },
+    "statements": {
+      "pct": 70.98
     }
   },
   "coverage.mjs": {
