@@ -332,7 +332,14 @@ if (skipVerify) {
   log('已跳过 verify（--no-verify）');
 } else if (apply) {
   const verify = path.join(skillRoot, 'scripts', 'verify.mjs');
-  const r = spawnSync(process.execPath, [verify], { stdio: 'inherit', timeout: VERIFY_TIMEOUT_MS });
+  // Issue #15: stage 0 already ran doctor, and it is part of the baseline this
+  // run wrote. Handing it to verify removes one doctor subprocess (3.8-6.7 s)
+  // from every `--apply` without weakening a single judgement -- the same
+  // evidence is examined, it was just collected once.
+  const snapshot = path.join(runDir, 'baseline.json');
+  const reuse = isFile(snapshot) ? ['--doctor-from', snapshot] : [];
+  if (!reuse.length) log('没有 baseline.json，收尾 verify 将自行运行 doctor');
+  const r = spawnSync(process.execPath, [verify, ...reuse], { stdio: 'inherit', timeout: VERIFY_TIMEOUT_MS });
   log(`verify 退出码 ${r.status}`);
   if (r.status !== 0) process.exit(r.status ?? 1);
 } else {

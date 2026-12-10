@@ -46,3 +46,38 @@ test('--network restores the full, networked verdict', () => {
   assert.match(src, /const network = args\.includes\('--network'\)/, 'the flag must exist');
   assert.match(src, /if \(network\) add\('doctor \(freshness\)', 'WARN'/, 'and must raise it back to WARN');
 });
+
+// ---------------------------------------------------------------------------
+// Issue #15: `reinstall --apply` ran doctor twice in one round.
+//
+// Stage 0 collects a baseline (which includes doctor) and the final stage calls
+// `verify`, which runs doctor again. Measured 2026-12-09: doctor costs
+// 3.8-6.7 s, so a reinstall paid for the same subprocess twice for the same
+// reason. `--doctor-from` hands the baseline's doctor block to verify instead.
+// ---------------------------------------------------------------------------
+
+test('verify can reuse a doctor result instead of running it again', () => {
+  assert.match(src, /--doctor-from/, 'the flag must exist');
+  assert.match(src, /loadDoctorSnapshot/, 'and must read the baseline file');
+  // Reuse must be visible: a result measured earlier is not a result measured now.
+  assert.match(src, /doctor \(reused\)/, 'the reuse must be labelled in the report');
+});
+
+test('reinstall hands its own baseline to the final verify', () => {
+  const reinstall = fs.readFileSync(new URL('../scripts/reinstall.mjs', import.meta.url), 'utf8');
+  assert.match(reinstall, /--doctor-from/, 'reinstall must pass the flag');
+  assert.match(reinstall, /baseline\.json/, 'pointing at the run it just made');
+});
+
+test('nothing is reused when the baseline is missing', () => {
+  // A missing snapshot must fall back to a fresh doctor, not to an empty one:
+  // an empty doctor would silently report a clean machine.
+  const reinstall = fs.readFileSync(new URL('../scripts/reinstall.mjs', import.meta.url), 'utf8');
+  assert.match(reinstall, /if \(!reuse\.length\) log\('没有 baseline\.json/, 'the fallback must be explicit');
+});
+
+test('a snapshot without a doctor block is reported, not treated as clean', () => {
+  // "I could not reuse it" and "doctor found nothing" must not look the same.
+  assert.match(src, /没有 doctor\.checks/, 'an unusable snapshot must say why');
+  assert.match(src, /doctor \(reused\)[\s\S]{0,80}'FAIL'/, 'and must not silently pass');
+});

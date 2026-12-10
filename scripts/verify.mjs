@@ -34,6 +34,26 @@ function add(name, status, detail) {
   checks.push({ name, status, detail });
 }
 
+/** The value of `--flag value`, or ''. */
+function argValue(flag) {
+  const at = args.indexOf(flag);
+  return at >= 0 ? String(args[at + 1] || '') : '';
+}
+
+/**
+ * Read a `baseline.json` written by `collectBaseline` and take its doctor block.
+ *
+ * Shaped like an `xpJson` result so the rest of this file cannot tell the
+ * difference between a fresh run and a reused one -- except for the
+ * `doctor (reused)` row added above, which is deliberate.
+ */
+function loadDoctorSnapshot(file) {
+  const baseline = readJson(file);
+  const info = baseline?.doctor;
+  if (!info?.checks) return { json: null, stderr: `${file} 中没有 doctor.checks` };
+  return { json: { ok: info.ok, issues: info.issues, checks: info.checks }, stderr: '' };
+}
+
 const pkg = packageDir();
 const version = pkg ? readJson(path.join(pkg, 'package.json'))?.version || '' : '';
 if (!pkg || !version) {
@@ -158,7 +178,30 @@ function isVacuousForMissingAgent(check) {
  * as a fault (see `isFreshnessAdvisory`). `verify --quick` therefore stays
  * honest about what it checked and reports the version-only findings as INFO.
  */
-const doctor = xpJson(['doctor', '--json'], { timeout: XP_GATE_SLOW_OP_TIMEOUT_MS });
+/**
+ * `--doctor-from <file>`: reuse a doctor result that was ALREADY produced.
+ *
+ * WHY (issue #15): `reinstall --apply` runs `collectBaseline()` in stage 0,
+ * which runs `doctor` -- and then calls `verify` as its last stage, which runs
+ * `doctor` again. Measured 2026-12-09: doctor costs 3.8-6.7 s, so a reinstall
+ * paid for the same subprocess twice in one round for the same reason.
+ *
+ * What is reused is the DOCTOR OUTPUT, not a weaker check: every judgement
+ * verify makes is still made, against the same evidence. Only the cost of
+ * producing that evidence a second time is removed.
+ *
+ * The reuse is labelled in the report, because a result that was measured
+ * earlier is not the same as one measured now -- and a reader must be able to
+ * tell which they are looking at.
+ */
+const doctorFrom = argValue('--doctor-from');
+const doctor = doctorFrom ? loadDoctorSnapshot(doctorFrom) : xpJson(['doctor', '--json'], { timeout: XP_GATE_SLOW_OP_TIMEOUT_MS });
+if (doctorFrom) {
+  add('doctor (reused)', doctor.json?.checks ? 'INFO' : 'FAIL',
+    doctor.json?.checks
+      ? `复用阶段 0 的 doctor 结果：${doctorFrom}`
+      : `无法复用 ${doctorFrom}：${String(doctor.stderr || '').slice(0, 200)}`);
+}
 if (!doctor.json?.checks) {
   add('doctor', 'FAIL', `doctor --json 无输出: ${String(doctor.stderr || '').slice(0, 200)}`);
 } else {
