@@ -31,6 +31,7 @@ const upgradeTools = args.includes('--upgrade-tools');
 const cleanProjectHooks = args.includes('--clean-project-hooks');
 const skipVerify = args.includes('--no-verify');
 const noCache = args.includes('--no-cache');
+const checkBinaries = args.includes('--check-binaries');
 const dryRun = !apply;
 const tag = dryRun ? '[dry]' : '[apply]';
 const PKG = '@boyingliu01/xp-gate';
@@ -218,7 +219,7 @@ if (apply) {
 }
 
 section('3/6 依赖工具');
-const toolRows = await toolReport();
+const toolRows = await toolReport({ checkBinaries });
 table(
   ['tool', 'kind', 'installed', 'latest', 'status', 'interpreter'],
   toolRows.map((r) => [
@@ -239,8 +240,19 @@ for (const r of toolRows.filter((row) => row.versionConflict)) item('WARN', `${r
 const outdated = toolRows.filter((r) => r.status === 'outdated');
 const missing = toolRows.filter((r) => r.status === 'missing');
 const unverified = toolRows.filter((r) => r.status === 'unverified');
+const advisory = toolRows.filter((r) => r.status === 'advisory');
 if (missing.length) item('FAIL', `缺失 ${missing.length} 个: ${missing.map((r) => r.name).join(', ')}（运行 xp-gate install-tools 或手工安装）`);
-if (unverified.length) item('WARN', `无法判定最新版 ${unverified.length} 个（网络或元数据不可达）`);
+if (unverified.length) {
+  // Issue #8: name the actual reason when the probe could report one -- "quota
+  // exhausted, resets at 18:12" and "network unreachable" are different facts.
+  const why = unverified.map((r) => `${r.name}${r.latestReason ? `（${r.latestReason}）` : ''}`).join('; ');
+  item('WARN', `无法判定最新版 ${unverified.length} 个：${why}`);
+}
+if (advisory.length) {
+  // Issue #14: not "unverified" -- these were never on the critical path, and
+  // their newest version does not change any gate's verdict.
+  item('INFO', `advisory（不影响门禁判定，未探测最新版）: ${advisory.map((r) => r.name).join(', ')}；加 --check-binaries 才查`);
+}
 if (outdated.length && !upgradeTools) item('WARN', `${outdated.length} 个落后；加 --upgrade-tools 升级`);
 if (apply && upgradeTools) {
   for (const row of outdated) {

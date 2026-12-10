@@ -18,6 +18,7 @@ import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const asJson = args.includes('--json');
+const checkBinaries = args.includes('--check-binaries');
 const checks = [];
 
 // Issue #12: version lookups are idempotent within a round, and the round is a
@@ -285,7 +286,7 @@ else {
 if (quick) {
   add('gate tools', 'SKIP', '--quick 跳过');
 } else {
-  const rows = await toolReport();
+  const rows = await toolReport({ checkBinaries });
   const missing = rows.filter((r) => r.status === 'missing');
   const outdated = rows.filter((r) => r.status === 'outdated');
   const unverified = rows.filter((r) => r.status === 'unverified');

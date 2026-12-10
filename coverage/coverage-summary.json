@@ -1,16 +1,16 @@
 {
   "total": {
     "lines": {
-      "pct": 93.86
+      "pct": 93.88
     },
     "branches": {
-      "pct": 92.91
+      "pct": 92.93
     },
     "functions": {
-      "pct": 90.92
+      "pct": 91.04
     },
     "statements": {
-      "pct": 93.86
+      "pct": 93.88
     }
   },
   "coverage.mjs": {
@@ -49,7 +49,7 @@
       "pct": 100
     },
     "functions": {
-      "pct": 87.1
+      "pct": 90.32
     },
     "statements": {
       "pct": 95.29
@@ -365,16 +365,16 @@
   },
   "tools.mjs": {
     "lines": {
-      "pct": 97.77
+      "pct": 98.15
     },
     "branches": {
-      "pct": 90.14
+      "pct": 90.79
     },
     "functions": {
-      "pct": 91.67
+      "pct": 92
     },
     "statements": {
-      "pct": 97.77
+      "pct": 98.15
     }
   },
   "util.mjs": {

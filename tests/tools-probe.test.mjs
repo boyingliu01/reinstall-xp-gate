@@ -100,11 +100,15 @@ test('an absent tool is reported missing, not simply dropped from the list', asy
   for (const row of missing) assert.equal(row.status, 'missing');
 });
 
-test('the latest-version lookup reaches every tool kind', async () => {
+test('the latest-version lookup reaches every tool kind when binaries are checked', async () => {
+  // Issue #14: binary tools are advisory by default and are NOT looked up. The
+  // routing still has to reach them when the operator asks, or `--check-binaries`
+  // would be a flag that does nothing.
   const asked = {};
   await toolReport(isolated({
     toolVersion: probeAll(),
     pipProbe: pipPresent(),
+    checkBinaries: true,
     lookup: async (row) => {
       (asked[row.kind] ||= []).push(row.name);
       return '';
@@ -187,7 +191,8 @@ test('the default lookup is never reached when every tool is absent', async () =
 
 test('toolReport marks a tool whose latest lookup failed as unverified, not ok', async () => {
   // An empty lookup result means nothing was compared. Reporting 'ok' there is
-  // the silent pass this project exists to avoid.
+  // the silent pass this project exists to avoid. Binary rows are excluded here
+  // because they are advisory by default (issue #14) and are never looked up.
   const rows = await toolReport(isolated({
     toolVersion: probeAll(),
     // pip rows must be present too, otherwise they short-circuit to 'missing'
@@ -195,8 +200,8 @@ test('toolReport marks a tool whose latest lookup failed as unverified, not ok',
     pipProbe: pipPresent(),
     lookup: async () => '',
   }));
-  const present = rows.filter((r) => r.present && r.kind !== 'node');
-  assert.ok(present.length > 0, 'no present non-node rows to classify');
+  const present = rows.filter((r) => r.present && r.kind !== 'node' && !r.advisory);
+  assert.ok(present.length > 0, 'no present non-node, non-advisory rows to classify');
   for (const row of present) {
     assert.equal(row.status, 'unverified', `${row.name} claimed ok without comparing`);
   }
@@ -393,4 +398,54 @@ test('upgradeTool defaults to the real commands when no deps are injected', () =
   // Only the `node` kind is safe to call here: it has no upgrader, so this
   // asserts the default lookup path without installing anything.
   assert.equal(upgradeTool({ name: 'npx', kind: 'node' }), 0);
+});
+
+// ---------------------------------------------------------------------------
+// Issue #14: the binary tools' newest version is advisory information.
+//
+// MEASURED 2026-12-09: downloading the hadolint release took 206 s at
+// 20-50 KB/s (13% of a 33.7-minute reinstall) and was abandoned -- and the
+// answer changes no gate verdict. gitleaks' Gate 8 runs the copy bundled in
+// xp-gate's own package, not the one on PATH; hadolint is only called from
+// Gate 7 with whatever is installed; jq is an existence check.
+// ---------------------------------------------------------------------------
+
+test('binary tools are advisory by default and are never looked up', async () => {
+  const asked = [];
+  const rows = await toolReport(isolated({
+    toolVersion: probeAll(),
+    pipProbe: pipPresent(),
+    lookup: async (row) => { asked.push(row.name); return '9.9.9'; },
+  }));
+  const binaries = rows.filter((r) => r.kind === 'binary');
+  assert.ok(binaries.length > 0, 'the tool table must still list them');
+  for (const row of binaries) {
+    assert.equal(row.status, 'advisory', `${row.name} must be advisory, not unverified`);
+    assert.equal(asked.includes(row.name), false, `${row.name} must not be looked up`);
+    assert.equal(row.present, true, 'their INSTALLED version is still reported');
+  }
+});
+
+test('advisory is a different word from unverified', async () => {
+  // "unverified" says "I tried and could not find out" and invites an
+  // investigation. An advisory tool was never on the critical path.
+  const rows = await toolReport(isolated({ toolVersion: probeAll(), pipProbe: pipPresent(), lookup: async () => '' }));
+  const statuses = new Set(rows.map((r) => r.status));
+  assert.ok(statuses.has('advisory'), 'advisory rows exist');
+  for (const row of rows.filter((r) => r.advisory)) assert.notEqual(row.status, 'unverified');
+});
+
+test('--check-binaries puts the binary rows back on the lookup path', async () => {
+  const asked = [];
+  const rows = await toolReport(isolated({
+    toolVersion: probeAll(),
+    pipProbe: pipPresent(),
+    checkBinaries: true,
+    lookup: async (row) => { asked.push(row.name); return '9.9.9'; },
+  }));
+  const binaries = rows.filter((r) => r.kind === 'binary');
+  for (const row of binaries) {
+    assert.equal(asked.includes(row.name), true, `${row.name} should be checked when asked`);
+    assert.notEqual(row.status, 'advisory');
+  }
 });

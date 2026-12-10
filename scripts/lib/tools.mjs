@@ -22,15 +22,33 @@ import {
  * and the report rows, which is what `verify` and `reinstall` actually want.
  */
 
+/**
+ * The eight gate tools, and which of them are on the critical path (issue #14).
+ *
+ * `advisory: true` means "report what is installed, do not go looking for the
+ * newest version on every run". MEASURED 2026-12-09: the hadolint release
+ * download alone cost 206 s (13% of a 33.7-minute reinstall) at 20-50 KB/s, and
+ * the answer cannot change what a gate decides:
+ *
+ *   - gitleaks: xp-gate's Gate 8 runs the copy BUNDLED IN ITS OWN PACKAGE
+ *     (8.28), not the one on PATH (8.30.1). Upgrading PATH's copy changes
+ *     nothing about the verdict.
+ *   - hadolint: called only from Gate 7 (IaC), using whatever is installed
+ *     locally. `latest` is a number for a human to read.
+ *   - jq: an existence check for the gate toolchain, nothing more.
+ *
+ * A slow advisory lookup on every round is also the kind of thing that trains
+ * an operator to skip the report. `--check-binaries` opts back in.
+ */
 export const TOOLS = [
   { name: 'jscpd', kind: 'npm', pkg: 'jscpd' },
   { name: 'lizard', kind: 'pip', pkg: 'lizard' },
   { name: 'checkov', kind: 'pip', pkg: 'checkov' },
-  { name: 'hadolint', kind: 'binary', repo: 'hadolint/hadolint' },
-  { name: 'gitleaks', kind: 'binary', repo: 'gitleaks/gitleaks' },
+  { name: 'hadolint', kind: 'binary', repo: 'hadolint/hadolint', advisory: true },
+  { name: 'gitleaks', kind: 'binary', repo: 'gitleaks/gitleaks', advisory: true },
   { name: 'semgrep', kind: 'pip', pkg: 'semgrep' },
   { name: 'npx', kind: 'node' },
-  { name: 'jq', kind: 'binary', repo: 'jqlang/jq' },
+  { name: 'jq', kind: 'binary', repo: 'jqlang/jq', advisory: true },
 ];
 
 /**
@@ -143,6 +161,7 @@ const DEFAULT_DEPS = {
   pypiLatest,
   fetchImpl: fetch,
   lookup: latestFor,
+  checkBinaries: false,
   log: (msg) => console.log(msg),
 };
 
@@ -244,6 +263,13 @@ export async function classify(row, lookup = latestFor) {
     row.status = 'missing';
     return row;
   }
+  if (row.advisory) {
+    // Deliberately NOT 'unverified' (issue #14): that word means "I tried and
+    // could not find out". An advisory tool was never on the critical path, and
+    // saying "unverified" about it invites a pointless investigation.
+    row.status = 'advisory';
+    return row;
+  }
   const found = normaliseLookup(await lookup(row));
   row.latest = found.version;
   // WHY there is no latest version, when the probe can say (issue #8): "quota
@@ -306,14 +332,17 @@ export function statusOf(row) {
  */
 export function actionableStatus(row) {
   const status = statusOf(row);
-  if (status !== 'unverified') return status;
-  return 'ok';
+  return status === 'unverified' || status === 'advisory' ? 'ok' : status;
 }
 
 /** 8 个门禁 CLI 的存在性 + 版本 + 可达最新。 */
 export async function toolReport(deps = {}) {
   const d = resolveDeps(deps);
-  const rows = TOOLS.map((spec) => detect(spec, d));
+  // `checkBinaries` opts advisory rows back onto the network path (issue #14).
+  // It is passed as a dep rather than a global so the decision stays visible at
+  // the call site that made it.
+  const specs = TOOLS.map((spec) => (d.checkBinaries ? { ...spec, advisory: false } : spec));
+  const rows = specs.map((spec) => detect(spec, d));
   // Not `rows.map(classify)`: map passes (value, index, array), so the index
   // lands in the `lookup` parameter and every call dies with "lookup is not a
   // function". The default only applies when the argument is undefined.
