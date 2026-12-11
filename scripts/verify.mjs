@@ -403,7 +403,7 @@ else {
 }
 
 if (quick) {
-  add('gate tools', 'SKIP', '--quick 跳过');
+  add('gate tools', 'SKIP', '--quick 跳过：未比对工具最新版')
 } else {
   // Every tool is looked up, binaries included. This flag used to opt the
   // binary rows back in (#14); leaving it out is what let a stale hadolint
@@ -412,7 +412,8 @@ if (quick) {
   // `--quick` is documented as "skip the network probes", and hp-gate spawns
   // lizard over the whole tree. The coverage WARN matters for the real verdict,
   // so it is asked for there and not in the fast mode.
-  add('gate tools', ...gateToolsVerdict(rows, quick ? null : await coveredGateFiles()));
+  const [rowName, status, detail] = gateToolsVerdict(rows, quick ? null : await coveredGateFiles());
+  add(rowName, status, detail);
 }
 
 /**

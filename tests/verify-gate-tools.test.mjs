@@ -97,3 +97,11 @@ test('a current toolchain with 0 scanned source files is a WARN, not a PASS', ()
   assert.equal(status, 'WARN');
   assert.match(detail, /0 个源文件/);
 });
+
+test('the tool verdict keeps its row name', () => {
+  // The row name is what `verify` passes to `add()`; a first version of that
+  // call spread the tuple against an existing name and printed
+  // `gate tools gate tools` with the explanation lost.
+  const [name] = gateToolsVerdict([row('jscpd')], 77);
+  assert.equal(name, 'gate tools');
+});
