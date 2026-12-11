@@ -430,3 +430,23 @@ test('a failed lookup is failed with a non-zero ok, so the caller can WARN', () 
     assert.equal(r.ok, false);
   });
 });
+
+test('regression: the release tag survives the real probe layers', () => {
+  // MEASURED 2026-12-11, on a real `reinstall --apply`: the upgrade downloaded
+  // /releases/download/2.16.1/... and got a 404, because `githubRelease` and
+  // `githubLatestDetail` each dropped the raw tag on the way up. The unit tests
+  // above inject those layers, so they could not see it -- this one drives the
+  // REAL `upgradeLatestFor` with only the GitHub channel faked.
+  const tag = 'v2.16.1';
+  const rows = [{ name: 'hadolint', kind: 'binary', repo: 'hadolint/hadolint', version: '2.15.1' }];
+  return upgradeChecked(rows[0], {
+    githubLatestDetail: (repo) => import('../scripts/lib/probes.mjs')
+      .then((p) => p.githubLatestDetail(repo, { fetchImpl: fakeReleaseFetch(tag) })),
+    installBinary: (row, got) => ({ ok: got === tag, how: 'release' }),
+  }).then((r) => assert.equal(r.status, 'upgraded', `installer got the wrong tag (${r.status})`));
+});
+
+/** A `fetch` that answers the releases API with `tag_name: tag`. */
+function fakeReleaseFetch(tag) {
+  return async () => ({ ok: true, json: async () => ({ tag_name: tag }) });
+}

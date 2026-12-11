@@ -58,7 +58,9 @@ export async function githubRelease(repo, deps = {}) {
 async function runChannels(channels, d, repo, failures) {
   for (const channel of channels) {
     const outcome = await tryChannel(channel, d, repo);
-    if (outcome.answered) return { version: outcome.version, reason: '', channel: outcome.channel };
+    // The RAW tag travels with the answer: release asset URLs are built from
+    // it (`v2.16.1`), and a parsed `2.16.1` is a 404 (measured 2026-12-11).
+    if (outcome.answered) return { version: outcome.version, reason: '', channel: outcome.channel, raw: outcome.raw };
     if (outcome.attempted) failures.push(outcome);
     if (outcome.stop) return null;
   }
@@ -77,7 +79,7 @@ async function runChannels(channels, d, repo, failures) {
 async function tryChannel(channel, d, repo) {
   const named = channel(d);
   const outcome = await named.ask(repo);
-  if (outcome.version) return { answered: true, version: outcome.version, channel: named.name };
+  if (outcome.version) return { answered: true, version: outcome.version, channel: named.name, raw: outcome.raw };
   // A channel that could not even start is not an answer; try the next one.
   if (!outcome.available) return { answered: false, attempted: false, stop: false, channel: named.name };
   return {
@@ -158,6 +160,8 @@ function ghCliChannel(d) {
     async ask(repo) {
       if (!d.hasGh()) return { available: false };
       const r = d.runGh(['api', `repos/${repo}/releases/latest`, '--jq', '.tag_name']);
+      // `gh api --jq .tag_name` is the one channel that knows the raw tag; REST
+      // without --jq would too, but curl is not asked for the field.
       return { available: true, ...ghTagVerdict(r) };
     },
   };
@@ -194,7 +198,7 @@ function anonymousChannel(d) {
 async function restRelease(repo, headers, d) {
   const curl = d.curl || runCurl;
   const r = await curl(`https://api.github.com/repos/${repo}/releases/latest`, headers);
-  if (r.json?.tag_name) return { version: semverOf(r.json.tag_name), reason: '' };
+  if (r.json?.tag_name) return { version: semverOf(r.json.tag_name), reason: '', raw: r.json.tag_name };
   return { version: '', reason: restFailureReason(r) };
 }
 
@@ -226,7 +230,7 @@ export function restFailureReason(r) {
 /** A `gh api` result as `{ version }` or `{ version: '', reason }`. */
 function ghTagVerdict(r) {
   const text = `${r.stdout || ''}${r.stderr || ''}`.trim();
-  if (r.status === 0 && text) return { version: semverOf(text) };
+  if (r.status === 0 && text) return { version: semverOf(text), raw: text.split('\n')[0].trim() };
   return { version: '', reason: ghFailureReason(r, text) };
 }
 

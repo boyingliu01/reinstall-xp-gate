@@ -409,9 +409,6 @@ if (quick) {
   // binary rows back in (#14); leaving it out is what let a stale hadolint
   // report PASS, and the verdict itself now lives in `lib/gate-tool-verdict.mjs`.
   const rows = await toolReport({ checkBinaries: true });
-  // `--quick` is documented as "skip the network probes", and hp-gate spawns
-  // lizard over the whole tree. The coverage WARN matters for the real verdict,
-  // so it is asked for there and not in the fast mode.
   const [rowName, status, detail] = gateToolsVerdict(rows, quick ? null : await coveredGateFiles());
   add(rowName, status, detail);
 }

@@ -152,5 +152,8 @@ export async function githubLatestDetail(repo, deps = {}) {
   if (hit.cached) return { version: hit.version, reason: '', cached: true };
   const outcome = await githubRelease(repo, d);
   if (outcome.version) remember(key, () => outcome.version);
-  return { version: outcome.version, reason: outcome.reason, channel: outcome.channel, cached: false };
+  // `raw` (the release tag as published) is carried, not stored: it is derived
+  // from the version, and a cache hit can rebuild it. Dropping it here is what
+  // made every binary download build a URL without the `v` (2026-12-11).
+  return { version: outcome.version, reason: outcome.reason, channel: outcome.channel, raw: outcome.raw || '', cached: false };
 }

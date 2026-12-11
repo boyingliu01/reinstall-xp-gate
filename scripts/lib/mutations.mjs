@@ -77,7 +77,7 @@ export const MUTATIONS = [
   {
     name: "a complexity check that scanned nothing reports PASS",
     file: 'scripts/lib/gate-tool-verdict.mjs',
-    from: "  if (coveredFiles === 0) return blindVerdict(rows);",
+    from: "  if (!coveredFiles) return blindVerdict(rows);",
     to: "  if (coveredFiles === -1) return blindVerdict(rows);",
     breaks: "verify says PASS while Gate 3 skipped every .mjs file in the repository",
   },
@@ -87,6 +87,13 @@ export const MUTATIONS = [
     from: "  if (noUpgradeTools) {",
     to: "  if (!apply || noUpgradeTools) {",
     breaks: "'reinstall leaves the tools current' -- the exact regression this release reverses",
+  },
+  {
+    name: "the release tag is dropped before the download URL is built",
+    file: 'scripts/lib/probes.mjs',
+    from: "return { version: outcome.version, reason: outcome.reason, channel: outcome.channel, raw: outcome.raw || '', cached: false };",
+    to: "return { version: outcome.version, reason: outcome.reason, channel: outcome.channel, cached: false };",
+    breaks: "every binary download URL loses its `v` prefix and 404s, reported as a network failure (measured 2026-12-11)",
   },
   {
     name: 'hashTree ignores filenames',

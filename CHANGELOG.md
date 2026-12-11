@@ -4,6 +4,31 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.2.1] - 2026-12-11
+
+Found by running 2.2.0 for real: a `reinstall --apply` upgraded the tools, and
+two of the answers it printed were wrong.
+
+### Fixed
+
+- **Every binary upgrade 404'd.** The download URL is built from the release tag
+  as published (`v2.16.1`), and `githubRelease` / `githubLatestDetail` each
+  dropped that tag on the way up, so the URL used the parsed `2.16.1`. The
+  failure surfaced as `curl: (22) ... 404`, which reads like a network problem.
+  The unit tests injected those layers, so nothing saw it; a new test drives the
+  real probe with only the GitHub channel faked, and a mutation drops the tag
+  back out.
+
+- **The `gate tools` row printed as `gate tools gate tools`.** `verify` spread a
+  tuple that already carried the row name into `add()`, so the name landed in
+  the status column, the status in the detail column, and `--json` lost the
+  detail. The call now passes each field; the row name is pinned by a test.
+
+- **`--quick` no longer skips the coverage question.** The tool row now asks
+  `hp-gate --json --files-only` (0.2 s) in both modes: `--quick` skips network
+  probing, not the check that a complexity gate measured anything. An unasked
+  question fails closed.
+
 ## [2.2.0] - 2026-12-11
 
 The theme: **an optimisation from yesterday had removed a requirement, and the

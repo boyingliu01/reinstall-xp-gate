@@ -98,6 +98,13 @@ test('a current toolchain with 0 scanned source files is a WARN, not a PASS', ()
   assert.match(detail, /0 个源文件/);
 });
 
+test('an unasked coverage question is not a PASS either', () => {
+  // `undefined` means nobody measured, which is not the same fact as "measured
+  // something and it was clean". Failing closed keeps the row honest.
+  const [, status] = gateToolsVerdict([row('jscpd')]);
+  assert.equal(status, 'WARN');
+});
+
 test('the tool verdict keeps its row name', () => {
   // The row name is what `verify` passes to `add()`; a first version of that
   // call spread the tuple against an existing name and printed

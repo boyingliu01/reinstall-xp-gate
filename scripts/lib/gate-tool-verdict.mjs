@@ -21,11 +21,14 @@ import { cmpVersion } from './tools.mjs';
  * a real finding. This is NOT the same question as xp-gate the package being
  * one release behind, which stays INFO (`isFreshnessAdvisory` in verify.mjs).
  *
- * `coveredFiles` is how many source files `hp-gate` measured. MEASURED
- * 2026-12-11: the tool row said PASS while Gate 3 reported `SKIP (no changed
- * .ts/.js files)` -- this repository is ESM, and xp-gate's gates filter by
- * extension, so the complexity gate saw nothing at all. A PASS that means "the
- * tools are current and nothing else was checked" has to say so.
+ * `coveredFiles` is how many source files `hp-gate` measured, from
+ * `hp-gate --json --files-only` (0.2 s). MEASURED 2026-12-11: the tool row said
+ * PASS while Gate 3 reported `SKIP (no changed .ts/.js files)` -- this
+ * repository is ESM, and xp-gate's gates filter by extension, so the complexity
+ * gate saw nothing at all. A PASS that means "the tools are current and nothing
+ * else was checked" has to say so.
+ *
+ * `undefined` (no answer asked) is treated like 0: unasked is not measured.
  *
  * Returns `[checkName, status, detail]`.
  */
@@ -47,10 +50,10 @@ export function gateToolsVerdict(rows, coveredFiles) {
  * strength of a failed lookup is the same defect one step earlier.
  */
 function unknownOrPass(rows, coveredFiles) {
-  // 0 means the safety net measured nothing (see `coveredFiles` above).
-  // `undefined` means the caller did not ask the question; that is not the same
-  // fact as "it measured 0", and must not be reported as one.
-  if (coveredFiles === 0) return blindVerdict(rows);
+  // 0 (or no answer at all) means the safety net measured nothing -- see
+  // `coveredFiles` above. Failing closed is the point: this row must not read as
+  // "verified" on evidence nobody gathered.
+  if (!coveredFiles) return blindVerdict(rows);
   const unknown = rows.filter((r) => r.status === 'unverified' && !isBehind(r));
   if (unknown.length) return ['gate tools', 'WARN', `无法判定最新版: ${unknown.map(reasonText).join('; ')}`];
   return ['gate tools', 'PASS', rows.map((r) => `${r.name} ${r.version || '?'}`).join(', ')];
