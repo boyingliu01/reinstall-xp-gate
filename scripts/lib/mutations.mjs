@@ -89,6 +89,13 @@ export const MUTATIONS = [
     breaks: "'reinstall leaves the tools current' -- the exact regression this release reverses",
   },
   {
+    name: "an emptied agent root is left behind",
+    file: 'scripts/lib/residue.mjs',
+    from: "  removeIfEmpty(root.dir, remove);",
+    to: "",
+    breaks: "an empty skills root survives the prune and doctor reports every bundled skill missing for an agent that is not installed (measured 2026-12-11: 12 FAILs)",
+  },
+  {
     name: "the release tag is dropped before the download URL is built",
     file: 'scripts/lib/probes.mjs',
     from: "return { version: outcome.version, reason: outcome.reason, channel: outcome.channel, raw: outcome.raw || '', cached: false };",

@@ -4,6 +4,31 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.2.2] - 2026-12-11
+
+### Fixed
+
+- **Pruning a dead agent root left an EMPTY skills directory, and that made
+  `doctor` red forever.** `doctor` decides whether to compare named skills in
+  an agent root by the DIRECTORY EXISTING, not by it having content. After the
+  twelve copies were pruned from `~/.claude/skills`, it reported twelve FAILs --
+  `Skill [claude-code]: admin-template-guidelines: Installed SKILL.md missing` --
+  for an agent that is not installed at all: no CLI, no app. Measured with only
+  that empty directory renamed aside: 12 FAILs -> 0. `pruneDeadRoots` now removes
+  the root once its last copy is gone, and only when nothing else is in it.
+
+### Documentation
+
+- SKILL.md records the two version traps found while doing this round's
+  upgrades, because both read as "the release is broken" and neither is:
+  **an emptied agent root makes `doctor` fail** (fixed above), and **the
+  plugin's "latest" in `doctor` can be the CLI's version** -- `check-version.js`
+  caches the registry answer without keying it by package name
+  (`~/.xp-gate/version-cache.json` held `0.41.126`, the CLI's latest, while the
+  plugin's real latest was `0.41.125`). That is why different components appear
+  to disagree about the newest version; it is a cache leak, not a publication
+  problem. Upstream, not fixed here.
+
 ## [2.2.1] - 2026-12-11
 
 Found by running 2.2.0 for real: a `reinstall --apply` upgraded the tools, and

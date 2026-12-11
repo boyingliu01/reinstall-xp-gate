@@ -45,6 +45,8 @@ description: >
 | `update-skill --all` | 只更新「已部署过」的 skill，补不了缺失项 | 缺失/漂移项逐个 `install-skill <name> --force` |
 | 非官方 agent | CLI 只认 qoder/claude/opencode/dsh | Trae/WorkBuddy/CodeBuddy/Codex/Cline/DWS/Pi 等直接按目录复制 |
 | PATH 陈旧 | 工具已安装但当前进程 PATH 看不到，doctor 报 Not found | 脚本从注册表合并 PATH 后再探测；必要时 `xp-gate doctor --refresh-env` |
+| 清空的 skill 目录 | `doctor` 判断要不要比对某 agent 的 skill，看的是**目录存在**而不是有没有内容，所以清空但保留的空目录会让它把 12 个 skill 全报 `Installed SKILL.md missing`（实测 2026-12-11：删掉空目录后 12 FAIL → 0 FAIL） | 2.2.2 起 `pruneDeadRoots` 连空目录一起删；手工遇到就 `rmdir <root>/skills` |
+| doctor 报的「插件最新版」 | 可能是 **CLI 的版本**：`check-version.js` 的缓存只按时间、不按包名（实测缓存里是 CLI 的 `0.41.126`，而插件真实 latest 是 `0.41.125`），于是不同组件看起来版本号不一致 | 以 `npm view <pkg> version` 为准；这是上游缓存串味，不是发布不一致 |
 | DSH 擦除凭据环境变量 | 名字含 `KEY`/`PASSWORD`/`SECRET`/`TOKEN` 的变量在 bash 工具里恒为空，`delphi-review` 报「引用了未导出的环境变量」 | 见下方「凭据环境变量在 DSH 里读不到」——不是配置错误，不要去改注册表或 `.bashrc` |
 
 ### 凭据环境变量在 DSH 里读不到

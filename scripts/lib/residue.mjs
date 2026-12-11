@@ -116,7 +116,47 @@ export function pruneDeadRoots(pkg, deadRoots, hashFn = hashTree, remove = rmrf)
 function pruneRoot(root, content, hashFn, remove) {
   const matched = [...content].filter(([name, expected]) => isIdenticalCopy(path.join(root.dir, name), expected, hashFn));
   matched.forEach(([name]) => remove(path.join(root.dir, name)));
-  return matched.length + (removeStraySelfCopy(root.dir, remove) ? 1 : 0);
+  const stray = removeStraySelfCopy(root.dir, remove) ? 1 : 0;
+  // The emptied skills directory is residue too, and a LOUD one -- see below.
+  removeIfEmpty(root.dir, remove);
+  return matched.length + stray;
+}
+
+/**
+ * Remove a dead root's skills directory once its last copy is gone.
+ *
+ * WHY (measured 2026-12-11)
+ * -------------------------
+ * `doctor` decides whether to compare named skills in an agent root by the
+ * DIRECTORY EXISTING, not by it having content. Pruning the twelve copies from
+ * `~/.claude/skills` therefore left an empty directory, and doctor then reported
+ * twelve FAILs -- `Skill [claude-code]: admin-template-guidelines: Installed
+ * SKILL.md missing` and so on -- on a machine where that agent is not installed
+ * at all. Measured with only that empty directory renamed aside: 0 FAILs.
+ *
+ * So the empty directory is not harmless tidiness: it turns every subsequent
+ * `verify` red with a fault that cannot be fixed without reinstalling an agent
+ * the user does not have. The prune has to take it with it.
+ *
+ * ONLY an empty directory. Anything the user put there stays, and stays visible
+ * in the next report.
+ *
+ * @returns {boolean} whether the directory was removed
+ */
+function removeIfEmpty(dir, remove) {
+  if (!isEmptyDir(dir)) return false;
+  remove(dir);
+  return true;
+}
+
+/** True only for a readable, existing, EMPTY directory. */
+function isEmptyDir(dir) {
+  try {
+    return fs.statSync(dir).isDirectory() && fs.readdirSync(dir).length === 0;
+  } catch {
+    // Unreadable is not empty: this decides a delete, so in doubt say no.
+    return false;
+  }
 }
 
 /** Only an exact match on BOTH existence and content is ours to delete. */

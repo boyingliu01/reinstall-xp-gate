@@ -307,3 +307,49 @@ test('backupThenRemove still backs up and removes a real directory', () => {
     assert.ok(fs.existsSync(path.join(runDir, 'residue', 'skills', 'demo', 'SKILL.md')), 'the copy survives');
   } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
 });
+
+// --- the emptied root: residue that makes doctor red ------------------------
+
+test('pruneDeadRoots removes the skills directory once the last copy is gone', (t) => {
+  // MEASURED 2026-12-11 on this machine: pruning the twelve copies from
+  // `~/.claude/skills` left an EMPTY directory, and `xp-gate doctor` then
+  // reported twelve FAILs -- "Skill [claude-code]: ... Installed SKILL.md
+  // missing" -- for an agent that is not installed at all. `doctor` decides
+  // whether to compare named skills in a root by the DIRECTORY EXISTING, not by
+  // it having content. With only that empty directory renamed aside: 0 FAILs.
+  // So an emptied root is residue that turns every later verify red.
+  const pkg = fakePkg(t, ['alpha', 'beta']);
+  const root = tmpDir(t);
+  deploySkill(pkg, root, 'alpha');
+  deploySkill(pkg, root, 'beta');
+
+  pruneDeadRoots(pkg, [{ agent: 'A', dir: root }]);
+
+  assert.equal(fs.existsSync(root), false, 'the emptied skills root must go with its last copy');
+});
+
+test('pruneDeadRoots keeps the root when anything the user put there remains', (t) => {
+  // Same delete, opposite evidence: one unrecognised entry and the directory is
+  // not ours to remove, because removing it would take that entry with it.
+  const pkg = fakePkg(t, ['alpha']);
+  const root = tmpDir(t);
+  deploySkill(pkg, root, 'alpha');
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'mine');
+
+  pruneDeadRoots(pkg, [{ agent: 'A', dir: root }]);
+
+  assert.equal(fs.existsSync(path.join(root, 'alpha')), false, 'our copy still goes');
+  assert.equal(fs.readFileSync(path.join(root, 'notes.txt'), 'utf8'), 'mine');
+  assert.equal(fs.existsSync(root), true, 'a root holding user files stays');
+});
+
+test('pruneDeadRoots keeps the root when an edited copy remains', (t) => {
+  const pkg = fakePkg(t, ['alpha']);
+  const root = tmpDir(t);
+  editSkill(deploySkill(pkg, root, 'alpha'), USER_EDIT);
+
+  pruneDeadRoots(pkg, [{ agent: 'A', dir: root }]);
+
+  assert.equal(fs.existsSync(path.join(root, 'alpha')), true);
+  assert.equal(fs.existsSync(root), true);
+});
