@@ -19,7 +19,7 @@ import { upgradeAll } from './lib/tool-upgrade.mjs';
 import { npmLatestDetail, OFFICIAL_REGISTRY } from './lib/probes.mjs';
 import { defaultSource, syncSelf } from './lib/selfsync.mjs';
 import {
-  backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots,
+  backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots, prunableRoots,
 } from './lib/residue.mjs';
 import { hashTree, isDir, isFile, rmrf, readJson } from './lib/util.mjs';
 import { section, item, table, note } from './lib/report.mjs';
@@ -152,7 +152,10 @@ const skipReason = rebuild
 const oldPkgDir = packageDir();
 const oldNames = bundledSkills(oldPkgDir);
 const oldHashes = new Map(oldNames.map((n) => [n, hashTree(path.join(oldPkgDir, 'skills', n))]));
-const rootsBefore = discoverSkillRoots();
+// A source checkout's `skills/` is the PUBLISHED SOURCE, byte-identical to the
+// package by construction -- deleting it there removes tracked files from a
+// working tree (measured 2026-12-11: 27 files in ~/xp-gate).
+const rootsBefore = prunableRoots(discoverSkillRoots());
 const residue = scanSkillResidue(rootsBefore, oldHashes);
 const templateDirs = hookTemplateDirs(rootsBefore).filter(hasXpGateMarker);
 const projectHooks = scanProjectHooks();
@@ -400,7 +403,7 @@ if (apply && !rebuild) {
   const pkg = packageDir();
   const allRoots = discoverSkillRoots();
   const roots = allRoots.filter(isInstallTarget);
-  const deadRoots = allRoots.filter((r) => !roots.includes(r));
+  const deadRoots = prunableRoots(allRoots.filter((r) => !roots.includes(r)));
   const { names } = planSkillCopies(pkg, roots);
   // `xp-gate install-skill` has no --agents option (only --verbose/--force), so
   // it writes to whichever roots IT knows about -- measured 2026-12-09 it had
@@ -435,7 +438,7 @@ if (apply && !rebuild) {
   const { rows } = planSkillCopies(pkg, roots);
   const summary = summarizeRows(rows);
   table(['agent', 'total', 'ok', 'drift', 'missing'], [...summary.entries()].map(([a, s]) => [a, s.total, s.ok, s.drift, s.missing]));
-  const deadRoots = allRoots.filter((r) => !roots.includes(r));
+  const deadRoots = prunableRoots(allRoots.filter((r) => !roots.includes(r)));
   if (deadRoots.length) {
     note('以下目录不会分发，实际执行时还会清掉其中被 install-skill 误写入的副本：');
     for (const r of deadRoots) note(`${r.agent}: ${r.reason} (${r.dir})`);

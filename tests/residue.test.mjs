@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {
   backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots,
-  contentHashes, MARKER_SCAN_LIMIT, sweepLegacySelfCopy,
+  contentHashes, MARKER_SCAN_LIMIT, sweepLegacySelfCopy, prunableRoots,
 } from '../scripts/lib/residue.mjs';
 import { hashTree, isFile } from '../scripts/lib/util.mjs';
 import { tmpDir, fakePkg, deploySkill, editSkill } from './fixtures.mjs';
@@ -352,4 +352,46 @@ test('pruneDeadRoots keeps the root when an edited copy remains', (t) => {
 
   assert.equal(fs.existsSync(path.join(root, 'alpha')), true);
   assert.equal(fs.existsSync(root), true);
+});
+
+// --- the source checkout is not residue ------------------------------------
+
+test('prunableRoots keeps a source checkout out of the delete path', (t) => {
+  // MEASURED 2026-12-11, and it destroyed real files: a reinstall removed 27
+  // TRACKED files from `~/xp-gate` (the upstream checkout) because its
+  // `skills/*` are byte-identical to the published package -- the package is
+  // built from them. Identical content there is the expected state, not residue.
+  // `verify` already excluded source checkouts from parity; the DELETE path had
+  // no such filter, which is the part that ate the working tree.
+  const checkout = tmpDir(t);
+  const agentRoot = tmpDir(t);
+  const roots = [
+    { agent: 'xp gate', dir: checkout, sourceCheckout: true },
+    { agent: 'DSH', dir: agentRoot, sourceCheckout: false },
+  ];
+  assert.deepEqual(prunableRoots(roots).map((r) => r.agent), ['DSH']);
+});
+
+test('a reinstall leaves the checkout\'s tracked skill files alone', (t) => {
+  // The delete itself, driven through the two functions reinstall uses.
+  const pkg = fakePkg(t, ['alpha']);
+  const checkout = tmpDir(t);
+  deploySkill(pkg, checkout, 'alpha');
+  const roots = prunableRoots([{ agent: 'xp gate', dir: checkout, sourceCheckout: true }]);
+
+  assert.equal(scanSkillResidue(roots, contentHashes(pkg)).identical.length, 0);
+  assert.equal(pruneDeadRoots(pkg, roots), 0);
+  assert.equal(fs.existsSync(path.join(checkout, 'alpha', 'SKILL.md')), true);
+});
+
+test('a non-checkout root with the same content IS still residue', (t) => {
+  // The filter keys on the checkout evidence, not on the path or the content:
+  // the same bytes in a dead agent root must still be pruned.
+  const pkg = fakePkg(t, ['alpha']);
+  const dead = tmpDir(t);
+  deploySkill(pkg, dead, 'alpha');
+  const roots = prunableRoots([{ agent: 'Trae', dir: dead, sourceCheckout: false }]);
+
+  assert.equal(pruneDeadRoots(pkg, roots), 1);
+  assert.equal(fs.existsSync(dead), false, 'the emptied root goes too');
 });

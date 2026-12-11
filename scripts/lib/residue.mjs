@@ -53,6 +53,29 @@ function fileHasMarker(abs) {
  * 对比旧发布包哈希，把 agent 目录里的 skill 副本分成「逐字节一致（可删）」
  * 与「用户改过（保留并备份）」两类。hashFn 可注入，便于测试。
  */
+/**
+ * The roots a reinstall may prune: everything EXCEPT a source checkout.
+ *
+ * WHY (measured 2026-12-11, and it deleted real files)
+ * ---------------------------------------------------
+ * `~/xp-gate` is the upstream checkout. Its `skills/*` directories are tracked
+ * source files, and because they are byte-identical to the published package
+ * (the package is built FROM them) the residue scan classified them as "copies
+ * of ours" and removed 27 tracked files from the user's working tree. `git
+ * status` showed 27 `D` entries after a reinstall.
+ *
+ * The published package is a COPY of that tree, so identical content is the
+ * expected state there, not residue. `verify` already excludes the source
+ * checkout from skills parity for the same reason; the delete path had no such
+ * filter, which is the part that mattered.
+ *
+ * `sourceCheckout` comes from `discoverSkillRoots`, which detects it by `.git`
+ * plus a package.json named `xp-gate` -- the same evidence `verify` uses.
+ */
+export function prunableRoots(roots) {
+  return roots.filter((root) => !root.sourceCheckout);
+}
+
 export function scanSkillResidue(roots, oldHashes, hashFn = hashTree) {
   const classified = roots.flatMap((root) => safeReaddir(root.dir)
     .map((entry) => classifyCopy(root, entry, oldHashes, hashFn))

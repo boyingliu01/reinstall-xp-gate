@@ -4,6 +4,26 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.2.3] - 2026-12-11
+
+### Fixed
+
+- **A reinstall deleted 27 TRACKED files from the upstream checkout.**
+  `~/xp-gate` is the source repository, and its `skills/*` are byte-identical to
+  the published package because the package is built from them. The residue scan
+  classified that identity as "copies of ours" and removed them, so a reinstall
+  left `git status` with 27 `D` entries in the user's working tree.
+
+  `verify` had excluded source checkouts from skills parity since 2.0.4; the
+  DELETE path had no such filter, which is the part that mattered. A new
+  `prunableRoots()` removes them from both the residue scan and the dead-root
+  prune, keyed on the same evidence `verify` uses (`.git` plus a `package.json`
+  named `xp-gate`). Three tests pin it, including the counter-case: identical
+  bytes in a dead agent root are still pruned.
+
+  The files themselves were restored with `git restore`; nothing was committed in
+  that repository.
+
 ## [2.2.2] - 2026-12-11
 
 ### Fixed

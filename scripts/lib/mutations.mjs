@@ -89,6 +89,13 @@ export const MUTATIONS = [
     breaks: "'reinstall leaves the tools current' -- the exact regression this release reverses",
   },
   {
+    name: "a source checkout is pruned as residue",
+    file: 'scripts/lib/residue.mjs',
+    from: "  return roots.filter((root) => !root.sourceCheckout);",
+    to: "  return roots;",
+    breaks: "reinstall deletes TRACKED skill files from the upstream checkout -- measured 2026-12-11: 27 files gone from ~/xp-gate",
+  },
+  {
     name: "an emptied agent root is left behind",
     file: 'scripts/lib/residue.mjs',
     from: "  removeIfEmpty(root.dir, remove);",
