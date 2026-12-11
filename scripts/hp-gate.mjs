@@ -34,6 +34,11 @@
  *   node scripts/hp-gate.mjs            # complexity + lint, human output
  *   node scripts/hp-gate.mjs --json     # machine-readable
  *   node scripts/hp-gate.mjs --ccn 8    # override the CCN block threshold
+ *   node scripts/hp-gate.mjs --json --files-only
+ *                                       # just the coverage count, no lizard:
+ *                                       # for callers asking "did anything get
+ *                                       # scanned", which still pays the full
+ *                                       # scan otherwise (measured 16 s)
  *
  * Exit 1 if any file violates a threshold.
  */
@@ -48,6 +53,14 @@ import { parseLizardCsv, ccnViolations } from './lib/ccn.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const asJson = argv.includes('--json');
+/**
+ * Answer only "how many files would be scanned", without running lizard.
+ *
+ * WHY (measured 2026-12-11): `verify` asks this one integer so its PASS does not
+ * hide a complexity gate that measured nothing. Answering it with the full scan
+ * cost 16-140 s per verify. The count is the question; the verdict is not.
+ */
+const filesOnly = argv.includes('--files-only');
 const ccnArg = argv.indexOf('--ccn');
 /** Same default as Gate 3's `CCN_THRESHOLD`; only the ignore list is wider. */
 const CCN_THRESHOLD = ccnArg >= 0 ? Number(argv[ccnArg + 1]) : 5;
@@ -142,57 +155,103 @@ function checkOne(file) {
 }
 
 const files = sourceFiles();
-const report = { threshold: CCN_THRESHOLD, files: files.length, violations: [], syntax: [], tools: {} };
 
-const syntax = syntaxErrors(files);
-report.syntax = syntax;
-
-let ccn = [];
-const liz = lizardCsv(files);
-const lizardOk = !liz.error;
-if (liz.error) report.tools.lizard = liz.error;
-else report.tools.lizard = 'ok';
-if (lizardOk) {
-  ccn = parseLizardCsv(liz.csv).map((row) => ({ ...row, file: path.relative(root, row.file).split(path.sep).join('/') }));
+/**
+ * Measure the tree and print the verdict; answers whether it passed.
+ *
+ * A function rather than top-level statements so `--files-only` can skip it:
+ * an ESM script has no top-level `return`, and `process.exit()` here would
+ * truncate a piped document (see the note at the end of this file).
+ */
+function scan() {
+  const report = measure();
+  const scanBroken = isScanBroken(report);
+  if (asJson) console.log(JSON.stringify({ ...report, scanBroken, allFunctions: report.ccn }, null, 2));
+  else printHuman(report, report.ccn, scanBroken);
+  return passes(report, scanBroken);
 }
-report.violations = ccnViolations(ccn, CCN_THRESHOLD);
 
-// "Scanned 30 files and found 0 functions" is a parsing failure wearing a pass
-// verdict. Treat a silent lizard as a hard error, not as clean code.
-const scanBroken = files.length > 0 && lizardOk && ccn.length === 0;
+/** Did lizard return no functions for a non-empty tree? Then the scan is broken. */
+function isScanBroken(report) {
+  return report.files > 0 && report.tools.lizard === 'ok' && report.ccn.length === 0;
+}
 
-if (asJson) {
-  console.log(JSON.stringify({ ...report, scanBroken, allFunctions: ccn }, null, 2));
-} else {
+/** The verdict: nothing over threshold, nothing unparseable, nothing unscanned. */
+function passes(report, scanBroken) {
+  return report.violations.length === 0 && report.syntax.length === 0 && !scanBroken;
+}
+
+/**
+ * Measure every file: syntax, then lizard's CSV, then the threshold.
+ *
+ * `scanBroken` is decided by the caller, because what makes it true is the
+ * RELATION between the file count and the function count -- a single lizard run
+ * that returns no functions for a non-empty tree, which is a broken scan rather
+ * than clean code.
+ */
+function measure() {
+  const report = { threshold: CCN_THRESHOLD, files: files.length, violations: [], syntax: [], tools: {}, ccn: [] };
+  report.syntax = syntaxErrors(files);
+  const liz = lizardCsv(files);
+  report.tools.lizard = liz.error || 'ok';
+  report.ccn = liz.error ? [] : parseLizardCsv(liz.csv);
+  report.violations = ccnViolations(report.ccn, CCN_THRESHOLD);
+  return report;
+}
+
+/** The human report. */
+function printHuman(report, ccn, scanBroken) {
   console.log(`\n=== hp-gate: sources xp-gate cannot see (.mjs/.cjs) ===`);
   console.log(`  files scanned : ${report.files}`);
   console.log(`  lizard        : ${report.tools.lizard}`);
   console.log(`  CCN threshold : > ${CCN_THRESHOLD} blocks (same as Gate 3)`);
   console.log(`  functions     : ${ccn.length}`);
-  console.log(`  syntax errors : ${syntax.length}`);
-
+  console.log(`  syntax errors : ${report.syntax.length}`);
   if (scanBroken) {
     console.log('\n  ✗ lizard returned no functions for a non-empty source set --');
     console.log('    the scan is broken, which is not the same as the code being clean.');
   }
+  printSyntax(report.syntax);
+  printViolations(report.violations, scanBroken);
+}
 
-  if (syntax.length) {
-    console.log('\n  ✗ unparseable files');
-    for (const s of syntax) console.log(`    ${s.file}: ${s.error}`);
+/** Unparseable files, if any: "unchecked" and "clean" must not look the same. */
+function printSyntax(syntax) {
+  if (!syntax.length) return;
+  console.log('\n  ✗ unparseable files');
+  for (const s of syntax) console.log(`    ${s.file}: ${s.error}`);
+}
+
+/** The complexity verdict, or the all-clear. */
+function printViolations(violations, scanBroken) {
+  if (!violations.length) {
+    if (!scanBroken) console.log(`\n  ✓ every function within CCN ${CCN_THRESHOLD}`);
+    return;
   }
-
-  if (report.violations.length) {
-    console.log(`\n  ✗ ${report.violations.length} function(s) above CCN ${CCN_THRESHOLD}`);
-    for (const v of report.violations.sort((a, b) => b.ccn - a.ccn)) {
-      console.log(`    ${String(v.ccn).padStart(3)}  ${v.name}  (${v.file}:${v.line})`);
-    }
-  } else if (!scanBroken) {
-    console.log(`\n  ✓ every function within CCN ${CCN_THRESHOLD}`);
+  console.log(`\n  ✗ ${violations.length} function(s) above CCN ${CCN_THRESHOLD}`);
+  for (const v of [...violations].sort((a, b) => b.ccn - a.ccn)) {
+    console.log(`    ${String(v.ccn).padStart(3)}  ${v.name}  (${v.file}:${v.line})`);
   }
 }
 
-const ok = report.violations.length === 0 && syntax.length === 0 && !scanBroken;
-if (!asJson) console.log(`\n  ${ok ? '✓ hp-gate passed' : '✗ hp-gate failed'}\n`);
+/**
+ * `--files-only`: the count IS the answer; the scan is skipped.
+ *
+ * `verify` asks for it because "the complexity gate measured 0 files" must not
+ * read as PASS, and the full scan costs 16 s per verify.
+ */
+if (filesOnly) {
+  console.log(JSON.stringify({ files: files.length }));
+  process.exitCode = 0;
+} else {
+  const ok = scan();
+  if (!asJson) console.log(`\n  ${ok ? '✓ hp-gate passed' : '✗ hp-gate failed'}\n`);
+  process.exitCode = ok ? 0 : 1;
+}
+
+// ------------------------------------------------------------
+// WHY `process.exitCode` AND NOT `process.exit()`
+// ------------------------------------------------------------
 // `process.exit()` does NOT wait for a pipe to drain. MEASURED 2026-12-10:
 // `--json` writes 162 KB, and through `spawnSync(..., {encoding:'utf8'})` the
 // child exited with status 0 after 146176 bytes -- valid-looking output cut
@@ -203,4 +262,3 @@ if (!asJson) console.log(`\n  ${ok ? '✓ hp-gate passed' : '✗ hp-gate failed'
 //
 // `process.exitCode` lets Node exit on its own once stdout is flushed; the
 // status is identical and the output is complete.
-process.exitCode = ok ? 0 : 1;

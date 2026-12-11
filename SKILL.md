@@ -41,7 +41,7 @@ description: >
 | `uninstall` 与 skill | 0.37.2 里 `planSkillRemovals` 只有定义、无调用点，所有 agent 的 skill 副本都留下 | 对比旧发布包逐字节清理；改动过的副本保留并备份 |
 | `uninstall` 与 Qoder 模板 | 只硬编码清理 opencode 的 `git-hooks-template` | 清理其他 agent 的同名目录（先验证含 xp-gate 标记） |
 | `uninstall` 与 npm 包 | 只反向执行 init，不删全局包 | 显式 `npm uninstall -g` |
-| `bootstrap` / `install-tools` | 只补缺失，不升级 | 单独查最新版并升级 |
+| `bootstrap` / `install-tools`、`doctor --fix` | 只补缺失，不升级（doctor 报落后工具时只给命令，不执行） | 阶段 3 的升级**每次都跑、默认开启**，见下方「依赖工具升级」 |
 | `update-skill --all` | 只更新「已部署过」的 skill，补不了缺失项 | 缺失/漂移项逐个 `install-skill <name> --force` |
 | 非官方 agent | CLI 只认 qoder/claude/opencode/dsh | Trae/WorkBuddy/CodeBuddy/Codex/Cline/DWS/Pi 等直接按目录复制 |
 | PATH 陈旧 | 工具已安装但当前进程 PATH 看不到，doctor 报 Not found | 脚本从注册表合并 PATH 后再探测；必要时 `xp-gate doctor --refresh-env` |
@@ -112,7 +112,8 @@ node "<skill>/scripts/verify.mjs"              # 验收，FAIL 时退出码 1
 | install | `--include-all` | 连判定为残留的配置目录也分发（默认跳过） |
 | preflight | `--dry-run` | 不写 run 目录，只打印基线 |
 | reinstall | `--apply` | 默认 dry-run；加它才执行卸载/安装 |
-| reinstall | `--upgrade-tools` | 同时把 npm/pip 系门禁工具升到最新（二进制工具只提示） |
+| reinstall | `--no-upgrade-tools` | 跳过依赖工具升级（默认升级；跳过后 `verify` 会报落后） |
+| reinstall | `--check-binaries` | 兼容保留：二进制工具的最新版现在**默认就查**，这个参数不再改变行为 |
 | reinstall | `--clean-project-hooks` | 删除当前仓库 `.git/hooks` 里含 xp-gate 标记的钩子（默认保留） |
 | reinstall | `--no-verify` | 跳过最后的 verify（不推荐） |
 | verify | `--quick` | 跳过网络探测（npm latest / PyPI / GitHub）与工具版本比对 |
@@ -134,7 +135,7 @@ Windows 下若 `node` 不在 PATH，用 `"/c/Program Files/nodejs/node.exe"` 加
 | 0 快照 | 版本三件套、`doctor --json`、hooksPath、`.delphi-config.json` 外部快照 | 快照文件存在且非空 |
 | 1 卸载 | `uninstall --global --purge`；补清 skill 副本 / `git-hooks-template` / 项目钩子；`npm uninstall -g` | 配置目录、`.uninstall-backup`、旧 skill 副本均不存在 |
 | 2 安装 | 恢复 `.delphi-config.json` → `npm i -g @latest` → `install --global` → `update-hooks --global` | 安装版本 = registry latest；`mode=global` |
-| 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep/npx/jq | 全部存在；npm/pip 系可达最新；二进制无法判定时标 UNVERIFIED |
+| 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep/npx/jq；随后**升级到可达最新**（npm/pip/二进制） | 全部存在；每个工具要么已是最新，要么已升级成功，要么在 WARN 里点名（不会静默当最新） |
 | 4 skill | 发布包 `skills/*` 为唯一事实源，逐个 agent 比对 | 每个 agent 根下集合 = 发布包集合，内容哈希一致 |
 | 5 插件 | Qoder 钩子、OpenCode 包、DSH profile 包、Claude 插件（如启用）；**运行中的 DSH 是否已加载新插件** | 插件版本 = **插件自己的** latest（与 CLI 版本无关）；Qoder 原生 `delphi-*.md` 数量为 0；`dsh plugin loaded` 不 FAIL |
 | 6 行为 | `doctor`、`doctor delphi`、**灰盒注入测试**、`delphi-review` 冒烟 | 无 FAIL；SKIP 有解释；门禁真拦住注入的缺陷 |
@@ -236,6 +237,38 @@ node scripts/audit.mjs --static # 只查磁盘一致性（等同 verify --quick�
 `npx` → ENOENT（同理）。也就是说 jscpd ≥ 5 + Windows 下 Gate 2 **永远**是这句话，
 与代码好坏无关。把它当 FAILED 会让人以为「门禁坏了」，当 PASS 则是撒谎。
 Gate 2 不阻塞构建，代价只是重复代码这条信号缺失。
+
+### 依赖工具升级：默认每次都升（2026-12-11 反转了一次优化）
+
+**需求**：每次重装都把门禁工具升到可达的最新版。
+
+**它曾经消失过，而且消失理由是一次误读。** 2026-12-10 的性能优化做了三件事：
+
+1. 测到 hadolint 的**下载**要 206 s（20–50 KB/s，占那次 33.7 分钟重装的 13%）；
+2. 据此把全部二进制工具标成 `advisory`——这一步省掉的只是 1–2 s 的**查版本**，它根本不下东西；
+3. 把升级改成**可选**（`--upgrade-tools`），于是默认重装不再升级任何东西。
+
+所以重装变快是因为**不再升级**，不是因为哪里被优化了。同一台机器 2026-12-11
+重测下载：hadolint 56.7 MB 用 8.3 s、gitleaks 8.2 MB 用 4.6 s（约 7 MB/s），
+206 s 那个数字是带宽造成的，不是流程造成的。
+
+**现在的规则**（`scripts/lib/tool-upgrade.mjs`）：
+
+- 每个工具都查最新版，包括 `advisory` 的二进制——"报告要不要看这个数"和
+  "要不要装新版本"是两个问题；
+- 先查再下：已是最新就**不碰网络**，运行内缓存让阶段 2/6 的重复查询免费（issue #12）；
+- 二进制装到**门禁正在执行的路径**（`which` 的结果），不制造第二份副本
+  （xp-gate 的 `tool-audit.js` 记录过两个 56 MB 的 hadolint）；
+- jq 不自动装：它来自发行版/包管理器，报告里只是存在性检查；它的落后会在
+  `verify` 里报 WARN，但不会被本 skill 改写；
+- 下载/安装失败**不中止重装**（旧版还能用，Gate 7 用现有的），但一定在 WARN 里点名：
+  查不到最新版 ≠ 已是最新；
+- dry-run（不加 `--apply`，默认模式）只**计划**、不下载、不安装。
+
+**看哪里知道它真的升了**：阶段 3 输出 `将升级/已升级 <tool> <from> → <to>`，
+末行是 `依赖工具：N 个已升级，M 个已是最新，K 个未升级（见上方 WARN）`；
+`verify` 的 `gate tools` 行只要有一个工具落后就是 WARN（`advisory` 也一样），
+不再出现"行里印着 `2.15.1 -> 2.16.1`、判定却是 PASS"。
 
 ### `hp-gate.mjs`：不依赖变更集的第二意见
 

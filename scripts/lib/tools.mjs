@@ -37,7 +37,14 @@ import { pythonBin, pipToolRuntime } from './interpreter.mjs';
  *   - jq: an existence check for the gate toolchain, nothing more.
  *
  * A slow advisory lookup on every round is also the kind of thing that trains
- * an operator to skip the report. `--check-binaries` opts back in.
+ * an operator to skip the report.
+ *
+ * SCOPE CORRECTION, 2026-12-11: this decides what the READ-ONLY report looks
+ * up, and nothing else. It was briefly taken to mean "binary tools do not need
+ * to be current", and the upgrade became opt-in -- which made every default
+ * reinstall leave them behind. Upgrading is a separate decision made by
+ * `lib/tool-upgrade.mjs`, which looks up advisory rows too. `--check-binaries`
+ * still opts a report into the lookup.
  */
 export const TOOLS = [
   { name: 'jscpd', kind: 'npm', pkg: 'jscpd' },
@@ -197,6 +204,20 @@ export async function latestFor(row, deps = {}) {
 }
 
 /**
+ * The newest release of an npm/pip row, with the detail a caller needs to act.
+ *
+ * NOT exported (Gate 4: this module was already at its 10-export ceiling).
+ * `tool-upgrade.mjs` reaches it through `latestForDetail`, which answers the
+ * same question with the same seam: an injected `deps.lookup` is preferred, and
+ * without one the real source is asked.
+ */
+async function npmOrPipLatest(row, deps = {}) {
+  const custom = deps.lookup;
+  if (custom && custom !== latestFor) return custom(row, deps);
+  return latestForDetail(row, deps);
+}
+
+/**
  * `latestFor` with the reason a lookup produced nothing (issue #8).
  *
  * The bare version was all the report could ever show, so a quota-exhausted
@@ -206,12 +227,38 @@ export async function latestFor(row, deps = {}) {
  * shape is uniform at the call site.
  */
 export async function latestForDetail(row, deps = {}) {
-  const source = SOURCES[row.kind];
-  if (!source) return { version: '', reason: '' };
+  // `row.kind` names the ecosystem for every tool this codebase knows; a row
+  // without one has no source to ask.
+  const source = SOURCES[row?.kind];
+  if (!source) return NO_ANSWER;
+  // An EXPLICIT `deps.lookup` is a different seam from the per-kind probes, and
+  // it must win: `tool-upgrade.mjs` injects one to answer for every ecosystem at
+  // once (measured 2026-12-11: ignoring it made a unit test hit npm for real).
+  // The identity check keeps `latestFor` -- which IS the default `lookup` --
+  // from resolving into itself.
+  if (customLookup(deps)) return inDepsLookup(row, customLookup(deps));
+  return askRegistry(row, deps, source);
+}
+
+/** The caller's own `lookup`, when it is not the default `latestFor`. */
+function customLookup(deps) {
+  return deps.lookup && deps.lookup !== latestFor ? deps.lookup : null;
+}
+
+/** Ask the ecosystem's registry, through whichever probe seam was injected. */
+async function askRegistry(row, deps, source) {
   const d = resolveDeps(deps);
   // The package name for npm/pip, the repository for a binary release.
   const arg = row.kind === 'binary' ? row.repo : row.pkg;
   return detailOf(await pickSource(d, deps, source)(arg));
+}
+
+/** A row with no ecosystem to ask. */
+const NO_ANSWER = { version: '', reason: '' };
+
+/** Answer from an injected `lookup`, in the detail shape the caller expects. */
+async function inDepsLookup(row, lookup) {
+  return normaliseLookup(await lookup(row));
 }
 
 /**

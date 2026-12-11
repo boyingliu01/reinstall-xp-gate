@@ -42,7 +42,7 @@ node scripts/verify.mjs                # 验收，FAIL 时退出码 1
 | install | `--include-all` | 连判定为残留的配置目录也分发（默认跳过） |
 | preflight | `--dry-run` | 不写 run 目录，只打印基线 |
 | reinstall | `--apply` | 默认 dry-run；加它才执行卸载/安装 |
-| reinstall | `--upgrade-tools` | 同时把 npm/pip 系门禁工具升到最新 |
+| reinstall | `--no-upgrade-tools` | 跳过依赖工具升级（默认每次都会把工具升到可达最新） |
 | reinstall | `--clean-project-hooks` | 删除当前仓库 `.git/hooks` 里含 xp-gate 标记的钩子 |
 | reinstall | `--no-verify` | 跳过最后的 verify（不推荐） |
 | verify | `--quick` | 跳过网络探测与工具版本比对 |

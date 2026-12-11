@@ -14,7 +14,8 @@ import {
 import {
   makeRunDir, snapshotConfig, collectBaseline, writeBaseline,
 } from './lib/baseline.mjs';
-import { toolReport, upgradeTool, cmpVersion } from './lib/tools.mjs';
+import { toolReport, cmpVersion } from './lib/tools.mjs';
+import { upgradeAll } from './lib/tool-upgrade.mjs';
 import { npmLatestDetail, OFFICIAL_REGISTRY } from './lib/probes.mjs';
 import { defaultSource, syncSelf } from './lib/selfsync.mjs';
 import {
@@ -27,11 +28,10 @@ import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 const skillRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
-const upgradeTools = args.includes('--upgrade-tools');
+const noUpgradeTools = args.includes('--no-upgrade-tools');
 const cleanProjectHooks = args.includes('--clean-project-hooks');
 const skipVerify = args.includes('--no-verify');
 const noCache = args.includes('--no-cache');
-const checkBinaries = args.includes('--check-binaries');
 const dryRun = !apply;
 const tag = dryRun ? '[dry]' : '[apply]';
 const PKG = '@boyingliu01/xp-gate';
@@ -276,7 +276,11 @@ if (apply && rebuild) {
 }
 
 section('3/6 依赖工具');
-const toolRows = await toolReport({ checkBinaries });
+// Every tool's newest version is looked up, binaries included. `--check-binaries`
+// used to opt that in because a binary's newest version was labelled advisory
+// (issue #14); it is now the default, and the flag only exists as the documented
+// way to say it out loud.
+const toolRows = await toolReport({ checkBinaries: true });
 table(
   ['tool', 'kind', 'installed', 'latest', 'status', 'interpreter'],
   toolRows.map((r) => [
@@ -294,7 +298,6 @@ table(
 // A split install (two interpreters, two versions) is a real defect the old
 // report could not express: it silently picked one and called the tool current.
 for (const r of toolRows.filter((row) => row.versionConflict)) item('WARN', `${r.name}: ${r.versionConflict}`);
-const outdated = toolRows.filter((r) => r.status === 'outdated');
 const missing = toolRows.filter((r) => r.status === 'missing');
 const unverified = toolRows.filter((r) => r.status === 'unverified');
 const advisory = toolRows.filter((r) => r.status === 'advisory');
@@ -306,18 +309,86 @@ if (unverified.length) {
   item('WARN', `无法判定最新版 ${unverified.length} 个：${why}`);
 }
 if (advisory.length) {
-  // Issue #14: not "unverified" -- these were never on the critical path, and
-  // their newest version does not change any gate's verdict.
-  item('INFO', `advisory（不影响门禁判定，未探测最新版）: ${advisory.map((r) => r.name).join(', ')}；加 --check-binaries 才查`);
+  // Only reachable for a tool this skill has no release layout for (jq). It is
+  // advisory about INSTALLING, not about being current: the upgrade pass below
+  // still looks its version up and reports it.
+  item('INFO', `advisory（本 skill 不自动安装，仅报告）: ${advisory.map((r) => r.name).join(', ')}`);
 }
-if (outdated.length && !upgradeTools) item('WARN', `${outdated.length} 个落后；加 --upgrade-tools 升级`);
-if (apply && upgradeTools) {
-  for (const row of outdated) {
-    log(`升级 ${row.name} ${row.version} → ${row.latest}`);
-    const code = upgradeTool(row);
-    log(`  ${row.name} 退出码 ${code}`);
+/**
+ * Stage 3's second half: bring every tool to the newest reachable release.
+ *
+ * WHY THIS IS UNCONDITIONAL (reversed 2026-12-11)
+ * -----------------------------------------------
+ * "Reinstall leaves the gate tools on their newest release" is a requirement of
+ * this skill, and it used to hold. A performance round made the upgrade opt-in
+ * (`--upgrade-tools`) after measuring the DOWNLOAD of one release at 206 s, so
+ * a default reinstall stopped upgrading anything -- which is why reinstalls got
+ * faster, and not because the expensive step was optimised. See
+ * `lib/tool-upgrade.mjs` for the measurement that was misread.
+ *
+ * A tool that cannot be upgraded right now is reported and does not abort the
+ * run: the old version still works, and Gate 7 runs whatever is installed.
+ */
+async function upgradeStage({ apply, rows }) {
+  if (noUpgradeTools) {
+    item('WARN', '已跳过依赖工具升级（--no-upgrade-tools）：本次重装后工具可能不是最新版');
+    return [];
   }
+  // `dryRun` is passed through so the plan is measured without anything being
+  // downloaded: this script's default mode changes nothing, and a "check" that
+  // fetched a 56 MB release would make the safe mode the expensive one.
+  const results = await upgradeAll(rows, { dryRun: !apply });
+  reportUpgrades(results, apply);
+  return results;
 }
+
+/**
+ * Stage 3's report, once every tool has been checked.
+ *
+ * Kept apart from the upgrade loop so the decision ("skip" vs "run") and the
+ * wording of its consequence are in different functions: "nothing was
+ * upgraded" and "nothing NEEDED upgrading" must not print the same sentence.
+ */
+function reportUpgrades(results, apply) {
+  const say = { upgraded: upgradedLine, failed: failedLine, planned: plannedLine, 'not-upgradable': skippedLine };
+  for (const r of results) say[r.status]?.(r);
+  const count = (status) => results.filter((r) => r.status === status).length;
+  // The counts name what HAPPENED. A dry-run reaches `current`/`failed` the same
+  // way a real run does; only `upgraded` vs `planned` differs, and saying
+  // "会升级 N 个" by subtracting `current` would count a failed lookup as a
+  // planned upgrade.
+  log(apply
+    ? `依赖工具：${count('upgraded')} 个已升级，${count('current')} 个已是最新，${count('failed')} 个未升级（见上方 WARN）`
+    : `依赖工具：dry-run 不升级；实际执行会升级 ${count('planned')} 个，${count('current')} 个已是最新，${count('failed')} 个无法判定最新版`);
+}
+
+/** One line per outcome that is worth a line; `current` says nothing. */
+function upgradedLine(r) {
+  log(`已升级 ${r.name} ${r.from} → ${r.to}`);
+}
+
+/** A tool this skill cannot upgrade at all (npx belongs to node). */
+function skippedLine(r) {
+  log(`${r.name}: 不升级（${r.reason}）`);
+}
+
+/** What a dry-run would upgrade. Never worded as if it had happened. */
+function plannedLine(r) {
+  log(`将升级 ${r.name} ${r.from} → ${r.to}`);
+}
+
+/**
+ * A tool that was checked and could not be upgraded.
+ *
+ * A WARN, not a FAIL: the old version still works and the reinstall itself
+ * succeeded, but a silent pass here would be the same lie as reporting a
+ * failed lookup as "current".
+ */
+function failedLine(r) {
+  item('WARN', `${r.name} 未升级到 ${r.to || '最新版'}：${r.reason || `安装器退出码 ${r.code}`}`);
+}
+
+await upgradeStage({ apply, rows: toolRows });
 
 section('4/6 分发 skills');
 if (apply && !rebuild) {
@@ -410,7 +481,7 @@ if (skipVerify) {
 }
 
 if (!apply) {
-  console.log('\n当前为 dry-run。确认无误后加 --apply 执行；加 --upgrade-tools 同时升级依赖工具。');
+  console.log('\n当前为 dry-run。确认无误后加 --apply 执行（依赖工具会自动升级到最新版）。');
 }
 if (apply && !rebuild) {
   console.log('\n本次未做破坏性重装（版本已是最新）。配置目录里的残留与手工改动因此原样保留；');

@@ -191,15 +191,19 @@ test('the default lookup is never reached when every tool is absent', async () =
 
 test('toolReport marks a tool whose latest lookup failed as unverified, not ok', async () => {
   // An empty lookup result means nothing was compared. Reporting 'ok' there is
-  // the silent pass this project exists to avoid. Binary rows are excluded here
-  // because they are advisory by default (issue #14) and are never looked up.
+  // the silent pass this project exists to avoid. Binary rows are included: the
+  // reinstall and verify callers ask for them (issue #14 was about the read-only
+  // report's cost, not about whether they need to be current).
   const rows = await toolReport(isolated({
     toolVersion: probeAll(),
     // pip rows must be present too, otherwise they short-circuit to 'missing'
     // and never reach the lookup this test is about.
     pipProbe: pipPresent(),
+    checkBinaries: true,
     lookup: async () => '',
   }));
+  // With `--check-binaries` (what reinstall/verify pass, see `lib/tool-upgrade.mjs`)
+  // no row is advisory, so every present row with a peer version is examined.
   const present = rows.filter((r) => r.present && r.kind !== 'node' && !r.advisory);
   assert.ok(present.length > 0, 'no present non-node, non-advisory rows to classify');
   for (const row of present) {

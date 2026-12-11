@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import {
   HOME, packageDir, xpJson, gitConfig, XP_GATE_SLOW_OP_TIMEOUT_MS,
 } from './lib/proc.mjs';
 import { discoverSkillRoots, nativeDelphiAgents, agentInstalled } from './lib/agents.mjs';
 import { planSkillCopies, summarizeRows } from './lib/skills.mjs';
 import { toolReport, cmpVersion } from './lib/tools.mjs';
+import { gateToolsVerdict } from './lib/gate-tool-verdict.mjs';
 import { npmLatestOfficialDetail, npmLatestDetail } from './lib/probes.mjs';
 import { pluginVerdict as decidePlugin } from './lib/pluginverdict.mjs';
 import { readRuntimeState, isHmrEnabled, pluginLoadVerdict, loadStatus } from './lib/pluginload.mjs';
@@ -15,10 +18,21 @@ import { delphiSeats, seatModel, distinctModels } from './lib/delphi.mjs';
 import { section, table, note } from './lib/report.mjs';
 import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 
+const skillRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+/** `hp-gate` scans the whole tree with lizard: tens of seconds, not a probe. */
+const HP_GATE_TIMEOUT_MS = 300000;
+
+/**
+ * `hp-gate --json` grew from 162 KB to 500 KB (every function's row, plus the
+ * `allFunctions` copy). `spawnSync`'s default buffer is 1 MB, i.e. one more
+ * doubling away from the pipe truncation that was already measured once here.
+ */
+const HP_GATE_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const asJson = args.includes('--json');
-const checkBinaries = args.includes('--check-binaries');
 const network = args.includes('--network');
 const checks = [];
 
@@ -149,9 +163,11 @@ if (!hooksPath) {
  * WARN count made `verify` permanently amber on a correct machine, which is the
  * fastest way to teach an operator to ignore the whole column.
  *
- * Reported as INFO instead, and only raised to WARN by `--network` -- the same
- * distinction the tool report draws between `outdated` (act) and `advisory`
- * (informational), and the rule that "newer or equal is fine".
+ * Reported as INFO instead, and only raised to WARN by `--network`. What this
+ * does NOT do is excuse an OUTDATED GATE TOOL: a gate tool's version decides
+ * which rules its gate applies, so a newer release there is reported by
+ * `gateToolsVerdict` as a WARN, with or without `--network`. "Newer or equal is
+ * fine" applies to xp-gate the package, not to the tools it runs.
  */
 function isFreshnessAdvisory(check) {
   return /version freshness|latest \d|有新版本|update available/i.test(`${check.name} ${check.detail}`);
@@ -389,14 +405,38 @@ else {
 if (quick) {
   add('gate tools', 'SKIP', '--quick 跳过');
 } else {
-  const rows = await toolReport({ checkBinaries });
-  const missing = rows.filter((r) => r.status === 'missing');
-  const outdated = rows.filter((r) => r.status === 'outdated');
-  const unverified = rows.filter((r) => r.status === 'unverified');
-  if (missing.length) add('gate tools', 'FAIL', `缺失: ${missing.map((r) => r.name).join(', ')}`);
-  else if (outdated.length) add('gate tools', 'WARN', `落后: ${outdated.map((r) => `${r.name} ${r.version}->${r.latest}`).join(', ')}`);
-  else add('gate tools', 'PASS', rows.map((r) => `${r.name} ${r.version || '?'}`).join(', '));
-  if (unverified.length && !missing.length && !outdated.length) note(`无法判定最新版: ${unverified.map((r) => r.name).join(', ')}`);
+  // Every tool is looked up, binaries included. This flag used to opt the
+  // binary rows back in (#14); leaving it out is what let a stale hadolint
+  // report PASS, and the verdict itself now lives in `lib/gate-tool-verdict.mjs`.
+  const rows = await toolReport({ checkBinaries: true });
+  // `--quick` is documented as "skip the network probes", and hp-gate spawns
+  // lizard over the whole tree. The coverage WARN matters for the real verdict,
+  // so it is asked for there and not in the fast mode.
+  add('gate tools', ...gateToolsVerdict(rows, quick ? null : await coveredGateFiles()));
+}
+
+/**
+ * Did the complexity check actually get a chance to see this repository?
+ *
+ * MEASURED 2026-12-11: after reversing the upgrade regression, the new module
+ * `lib/tool-upgrade.mjs` reached CCN 9. `verify --quick` said `gate tools PASS`
+ * and `gate 3 COMPLEXITY` was `SKIP (no changed .ts/.js files)`, because xp-gate
+ * gate-3 filters by extension and this repository is ESM (`.mjs`) -- the
+ * extension blind spot `hp-gate.mjs` exists for. `hp-gate` would have blocked it,
+ * but nothing in `verify` said so, and `reinstall --apply` ends with `verify`.
+ *
+ * The answer is the count, not an opinion: `hp-gate --json` reports how many
+ * source files it measured. Zero means the safety net saw nothing -- the
+ * "scanned 0 files and called it clean" shape this project keeps finding.
+ */
+async function coveredGateFiles() {
+  const r = spawnSync(process.execPath, [path.join(skillRoot, 'scripts', 'hp-gate.mjs'), '--json', '--files-only'],
+    { encoding: 'utf8', timeout: HP_GATE_TIMEOUT_MS, maxBuffer: HP_GATE_MAX_BUFFER_BYTES });
+  try {
+    return JSON.parse(String(r.stdout || '')).files || 0;
+  } catch {
+    return 0;
+  }
 }
 
 const uninstallBackup = path.join(cfgDir, '.uninstall-backup');

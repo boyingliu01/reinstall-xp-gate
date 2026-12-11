@@ -4,6 +4,76 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-11
+
+The theme: **an optimisation from yesterday had removed a requirement, and the
+measurement behind it answered a narrower question.**
+
+### Fixed
+
+- **A default reinstall no longer upgraded the gate tools. That is reverted.**
+
+  The requirement is unchanged and was in 1.0.0: reinstall leaves every gate
+  tool on the newest release it can reach. The 2026-12-10 performance round
+  removed three things at once, and only one of them was the slow part:
+
+  1. it measured the DOWNLOAD of one release -- hadolint, 206 s at 20-50 KB/s,
+     13% of a 33.7-minute reinstall;
+  2. from that it made all binary tools `advisory` (#14), which stops the
+     read-only REPORT from looking up their newest version and saves 1-2 s. It
+     downloads nothing, so it cannot make an install faster;
+  3. it left the upgrade opt-in behind `--upgrade-tools`, so a default reinstall
+     upgraded nothing -- npm and pip tools included, whose upgrades cost seconds.
+
+  Re-measured 2026-12-11 on the same machine: hadolint's 56.7 MB asset arrives
+  in 8.3 s and gitleaks' 8.2 MB in 4.6 s (~7 MB/s against the earlier
+  20-50 KB/s). The 206 s was the network, not the design.
+
+  The upgrade now runs on every reinstall, binaries included. It is bounded by
+  asking BEFORE downloading: the run cache (#12) makes a repeat lookup free and
+  "nothing newer" never touches the network. A failed download or install WARNs
+  and does not abort the run -- the old binary still works and Gate 7 runs what
+  is installed -- but it is never reported as current. `--no-upgrade-tools`
+  turns the pass off; `--check-binaries` is kept so existing scripts keep
+  running, and no longer changes anything (every tool's newest version is looked
+  up). A dry-run plans and downloads nothing.
+
+  Everything about this pass is new in `scripts/lib/tool-upgrade.mjs`.
+
+- **`verify` reported PASS on a gate tool that was behind.** The `gate tools`
+  row read `advisory` as "nothing to say", so this machine showed `hadolint
+  2.15.1 -> 2.16.1` in the report and `PASS` in the verdict, on the same line.
+  A gate tool's version decides which rules its gate applies. The verdict is now
+  `scripts/lib/gate-tool-verdict.mjs` (testable: importing `verify.mjs` runs the
+  whole verification), and being behind is a WARN for advisory rows too.
+
+- **`verify` PASSed while the complexity gate had seen nothing.** Measured while
+  fixing the above: the new module reached CCN 9, `gate 3` printed `SKIP (no
+  changed .ts/.js files)` -- this repository is ESM, xp-gate's gates filter by
+  extension -- and `verify` said PASS. It now asks `hp-gate` how many source
+  files it covered (`--json --files-only`, 0.2 s) and reports a WARN when the
+  answer is 0, which covers `reinstall --apply`, whose last stage is `verify`.
+
+- **`verify --quick` got faster, not slower, from the above**: 42 s -> 10 s.
+  The 42 s was `hp-gate --json` writing 188 KB through a pipe inside lizard;
+  the coverage probe is the bare file count.
+
+### Added
+
+- 37 tests: the upgrade pass end to end (`tests/tool-upgrade.test.mjs`) and the
+  tool verdict (`tests/verify-gate-tools.test.mjs`).
+- 10 mutation entries for the new invariants -- an ignored installer exit code,
+  a failed lookup counted as current, a dry-run that installs, an advisory row
+  that passes, an upgrade skipped by default -- so none of them can be removed
+  quietly. Total 31.
+
+### Changed
+
+- `scripts/hp-gate.mjs --json --files-only` answers the coverage count without
+  running lizard.
+
+---
+
 ## [2.1.1] - 2026-12-10
 
 ### Fixed
