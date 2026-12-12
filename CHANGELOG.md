@@ -4,6 +4,25 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.2.4] - 2026-12-12
+
+### Fixed
+
+- **A dead agent's skill directory was repopulated by the very next reinstall.**
+  2.2.2 made an emptied root removable; 2.2.3 stopped deleting the upstream
+  checkout. Both were still computed from a scan taken BEFORE
+  `xp-gate install-skill` ran -- and that command has no `--agents` option, so it
+  writes into every path it knows. A root that did not exist at scan time could
+  therefore never be pruned: `~/.claude/skills` was emptied, then came back with
+  twelve copies (measured 2026-12-12, `doctor` then compares skills in an agent
+  that is not installed).
+
+  Dead roots are now recomputed from a scan taken AFTER the CLI writes, matched
+  by directory path rather than object identity -- two scans build different
+  objects for the same root, and comparing objects would have inverted the
+  decision and pruned the live copies instead. Three tests cover the new root,
+  the identity trap, and the source-checkout exemption that 2.2.3 added.
+
 ## [2.2.3] - 2026-12-11
 
 ### Fixed

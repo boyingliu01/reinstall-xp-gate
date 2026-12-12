@@ -89,6 +89,13 @@ export const MUTATIONS = [
     breaks: "'reinstall leaves the tools current' -- the exact regression this release reverses",
   },
   {
+    name: "dead roots come from the scan taken before install-skill ran",
+    file: 'scripts/lib/residue.mjs',
+    from: "  return prunableRoots(rootsNow.filter((root) => !installDirs.has(root.dir)));",
+    to: "  return prunableRoots(rootsNow.filter((root) => false));",
+    breaks: "a root the CLI creates mid-run is never pruned, so a dead agent gets twelve skill copies on every reinstall (measured 2026-12-12)",
+  },
+  {
     name: "a source checkout is pruned as residue",
     file: 'scripts/lib/residue.mjs',
     from: "  return roots.filter((root) => !root.sourceCheckout);",

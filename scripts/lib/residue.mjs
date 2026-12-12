@@ -76,6 +76,27 @@ export function prunableRoots(roots) {
   return roots.filter((root) => !root.sourceCheckout);
 }
 
+/**
+ * Dead roots, computed from a scan taken AFTER `xp-gate install-skill` ran.
+ *
+ * WHY THE "AFTER" MATTERS (measured 2026-12-11 into 12-12)
+ * -------------------------------------------------------
+ * `xp-gate install-skill` has no `--agents` option: it writes into every agent
+ * path it knows about. Reinstall therefore prunes the copies it leaves behind,
+ * but the prune list used to be computed from a scan taken BEFORE the CLI ran.
+ * An empty or absent root was invisible to that scan, the CLI then created it,
+ * and nothing could prune what was never listed: `~/.claude/skills` was emptied
+ * by the 2.2.2 fix and repopulated with twelve copies by the very next
+ * `reinstall --apply`.
+ *
+ * `installDirs` is a set of directory paths, NOT root objects: two scans build
+ * different objects for the same root, so `includes()` on objects would be false
+ * for every root and the prune set would be wrong in the other direction.
+ */
+export function deadRootsAfter(rootsNow, installDirs) {
+  return prunableRoots(rootsNow.filter((root) => !installDirs.has(root.dir)));
+}
+
 export function scanSkillResidue(roots, oldHashes, hashFn = hashTree) {
   const classified = roots.flatMap((root) => safeReaddir(root.dir)
     .map((entry) => classifyCopy(root, entry, oldHashes, hashFn))

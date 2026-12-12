@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {
   backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots,
-  contentHashes, MARKER_SCAN_LIMIT, sweepLegacySelfCopy, prunableRoots,
+  contentHashes, MARKER_SCAN_LIMIT, sweepLegacySelfCopy, prunableRoots, deadRootsAfter,
 } from '../scripts/lib/residue.mjs';
 import { hashTree, isFile } from '../scripts/lib/util.mjs';
 import { tmpDir, fakePkg, deploySkill, editSkill } from './fixtures.mjs';
@@ -394,4 +394,38 @@ test('a non-checkout root with the same content IS still residue', (t) => {
 
   assert.equal(pruneDeadRoots(pkg, roots), 1);
   assert.equal(fs.existsSync(dead), false, 'the emptied root goes too');
+});
+
+// --- dead roots are computed AFTER install-skill writes --------------------
+
+test('deadRootsAfter sees a root that appeared only in the second scan', (t) => {
+  // MEASURED 2026-12-11 -> 12-12: `xp-gate install-skill` has no --agents
+  // option and writes into every path it knows. The prune list used to come
+  // from a scan taken BEFORE that write, so a root the CLI had just created was
+  // invisible to it -- `~/.claude/skills` was emptied and then repopulated with
+  // twelve copies by the very next reinstall.
+  const installDirs = new Set([path.join(tmpDir(t), 'dsh', 'skills')]);
+  const live = { agent: 'DSH', dir: [...installDirs][0], sourceCheckout: false };
+  const appeared = { agent: 'Claude Code', dir: path.join(tmpDir(t), '.claude', 'skills'), sourceCheckout: false };
+
+  const dead = deadRootsAfter([live, appeared], installDirs);
+
+  assert.deepEqual(dead.map((r) => r.agent), ['Claude Code']);
+});
+
+test('deadRootsAfter matches install dirs by PATH, not by object identity', (t) => {
+  // Two scans build different objects for the same root. Comparing objects
+  // would make every root look "not installed" and delete the live copies.
+  const dir = path.join(tmpDir(t), 'dsh', 'skills');
+  const installDirs = new Set([dir]);
+  const secondScan = { agent: 'DSH', dir, sourceCheckout: false };
+
+  assert.deepEqual(deadRootsAfter([secondScan], installDirs), []);
+});
+
+test('deadRootsAfter still spares a source checkout', (t) => {
+  const installDirs = new Set([path.join(tmpDir(t), 'dsh', 'skills')]);
+  const checkout = { agent: 'xp gate', dir: path.join(tmpDir(t), 'xp-gate', 'skills'), sourceCheckout: true };
+
+  assert.deepEqual(deadRootsAfter([checkout], installDirs), []);
 });

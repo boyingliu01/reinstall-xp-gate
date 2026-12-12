@@ -19,7 +19,7 @@ import { upgradeAll } from './lib/tool-upgrade.mjs';
 import { npmLatestDetail, OFFICIAL_REGISTRY } from './lib/probes.mjs';
 import { defaultSource, syncSelf } from './lib/selfsync.mjs';
 import {
-  backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots, prunableRoots,
+  backupThenRemove, hasXpGateMarker, scanSkillResidue, pruneDeadRoots, prunableRoots, deadRootsAfter,
 } from './lib/residue.mjs';
 import { hashTree, isDir, isFile, rmrf, readJson } from './lib/util.mjs';
 import { section, item, table, note } from './lib/report.mjs';
@@ -403,7 +403,7 @@ if (apply && !rebuild) {
   const pkg = packageDir();
   const allRoots = discoverSkillRoots();
   const roots = allRoots.filter(isInstallTarget);
-  const deadRoots = prunableRoots(allRoots.filter((r) => !roots.includes(r)));
+  const installDirs = new Set(roots.map((r) => r.dir));
   const { names } = planSkillCopies(pkg, roots);
   // `xp-gate install-skill` has no --agents option (only --verbose/--force), so
   // it writes to whichever roots IT knows about -- measured 2026-12-09 it had
@@ -422,6 +422,11 @@ if (apply && !rebuild) {
   table(['agent', 'total', 'ok', 'drift', 'missing'], [...summary.entries()].map(([a, s]) => [a, s.total, s.ok, s.drift, s.missing]));
   log(`直接补齐 ${touched.length} 个副本（漂移副本已备份到 ${skillsBackupRoot()}）`);
 
+  // Rescanned AFTER `install-skill`: the CLI creates roots it knows about
+  // whether or not they existed a moment ago, and a root that was not in the
+  // pre-scan can never be pruned (measured 2026-12-12: `~/.claude/skills` came
+  // back with twelve copies the run after it was emptied).
+  const deadRoots = deadRootsAfter(discoverSkillRoots(), installDirs);
   const pruned = pruneDeadRoots(pkg, deadRoots);
   if (deadRoots.length) {
     log(`已跳过 ${deadRoots.length} 个残留配置目录，并清掉 ${pruned} 个被 CLI 误写入的副本`);
@@ -438,7 +443,9 @@ if (apply && !rebuild) {
   const { rows } = planSkillCopies(pkg, roots);
   const summary = summarizeRows(rows);
   table(['agent', 'total', 'ok', 'drift', 'missing'], [...summary.entries()].map(([a, s]) => [a, s.total, s.ok, s.drift, s.missing]));
-  const deadRoots = prunableRoots(allRoots.filter((r) => !roots.includes(r)));
+  // Same helper as the apply path, for the same reason: match on the directory
+  // path, never on object identity, so the two views cannot drift apart.
+  const deadRoots = deadRootsAfter(allRoots, new Set(roots.map((r) => r.dir)));
   if (deadRoots.length) {
     note('以下目录不会分发，实际执行时还会清掉其中被 install-skill 误写入的副本：');
     for (const r of deadRoots) note(`${r.agent}: ${r.reason} (${r.dir})`);
