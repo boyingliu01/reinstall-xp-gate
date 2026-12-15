@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { githubRelease, resetEgress, restFailureReason, ghFailureReason } from '../scripts/lib/github.mjs';
+import { directEnv } from '../scripts/lib/cross-egress.mjs';
 
 /**
  * Issue #8: anonymous GitHub REST is capped at 60 requests/hour/IP.
@@ -172,9 +173,11 @@ test('when GitHub answers directly, the child is sent direct', async () => {
   for (const key of ['https_proxy', 'HTTPS_PROXY', 'NODE_USE_ENV_PROXY']) {
     assert.equal(key in sawEnv, false, `${key} must not reach a direct GitHub child`);
   }
-  // `no_proxy` stays: a mistyped one is its own configuration bug, and
-  // overriding it would hide that behind this one.
-  assert.equal('no_proxy' in sawEnv, true);
+  // `no_proxy` is NOT asserted away here: it is deliberately never dropped, and
+  // asserting its PRESENCE made this test depend on the machine it ran on --
+  // it passed locally, where the shell exports `no_proxy`, and failed on CI,
+  // where nothing sets it. The value under test is what must be ABSENT.
+  assert.equal('no_proxy' in directEnv({ no_proxy: 'localhost' }), true);
   resetEgress();
 });
 

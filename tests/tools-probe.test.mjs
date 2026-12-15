@@ -269,7 +269,13 @@ test('pip upgrade runs pip install -U through the discovered interpreter', () =>
   const code = upgradeTool(
     { name: 'lizard', kind: 'pip', pkg: 'lizard' },
     {
-      pythonBin: () => '/usr/bin/python3',
+      // The interpreter comes from `pipToolRuntime`, NOT `pythonBin`: the tool's
+      // own shebang is the python the gate actually executes, and stubbing
+      // `pythonBin` here left the real lookup running. It found an interpreter
+      // on a machine with lizard installed and found none on CI, so the same
+      // test asserted success locally and failure on the runner (2026-12-15).
+      pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '/usr/bin/python3', version: '1.26.1' }),
+      pythonBin: () => '/usr/lib/should-not-be-used/python',
       run: (cmd, args) => { calls.push({ cmd, args }); return ok(); },
     },
   );
