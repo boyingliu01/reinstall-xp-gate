@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { chooseTier, planFor } from '../scripts/check.mjs';
+import { chooseTier, parseStatus, planFor } from '../scripts/check.mjs';
 
 /**
  * Issue #16: verification cost was independent of change size.
@@ -64,4 +64,52 @@ test('the tiers are ordered by cost, and only the last one mutates', () => {
   for (let i = 1; i < counts.length; i += 1) {
     assert.ok(counts[i] >= counts[i - 1], `${order[i]} must not run fewer checks than ${order[i - 1]}`);
   }
+});
+
+// ── the change set itself ──────────────────────────────────────────────────
+
+/**
+ * MEASURED 2026-12-15: `npm run check` died with
+ * `ReferenceError: STATUS_PREFIX_LENGTH is not defined` on EVERY invocation that
+ * reached `git status` -- the selector added in 2.1.1 sliced porcelain output by
+ * a constant that was never defined.
+ *
+ * Nothing noticed for four releases because every test called `chooseTier` and
+ * `planFor` with a HAND-WRITTEN file list, and `runOne`/`main` needed a real git
+ * repository and were tested by nobody. `npm test` stayed green while the
+ * advertised verification entry point threw.
+ */
+
+test('porcelain output loses its status columns', () => {
+  // The crash above, as a value: `" M path"` is three characters of status and
+  // one of path.
+  assert.deepEqual(parseStatus(' M scripts/check.mjs\n?? tests/new.test.mjs\n', false), [
+    'scripts/check.mjs',
+    'tests/new.test.mjs',
+  ]);
+});
+
+test('a rename reaches the tier as the file that EXISTS now', () => {
+  // Sliced naively a rename line reads `docs/a.md -> scripts/lib/auth.mjs`,
+  // which matches no tier rule and falls into "unclassifiable" -- for a change
+  // that edits a library module.
+  const files = parseStatus('R  docs/a.md -> scripts/lib/auth.mjs\n', false);
+  assert.deepEqual(files, ['scripts/lib/auth.mjs']);
+  assert.equal(chooseTier(files).id, 'lib');
+});
+
+test('names with spaces survive the slice', () => {
+  assert.deepEqual(parseStatus('?? "docs/my notes.md"\n', false), ['"docs/my notes.md"']);
+});
+
+test('diff output needs no slice', () => {
+  assert.deepEqual(parseStatus('scripts/check.mjs\ntests/new.test.mjs\n', true), [
+    'scripts/check.mjs',
+    'tests/new.test.mjs',
+  ]);
+});
+
+test('empty output is empty, not one blank path', () => {
+  assert.deepEqual(parseStatus('', false), []);
+  assert.deepEqual(parseStatus('\n\n', false), []);
 });

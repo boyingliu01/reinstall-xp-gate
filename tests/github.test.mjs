@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { githubRelease, restFailureReason, ghFailureReason } from '../scripts/lib/github.mjs';
+import { githubRelease, resetEgress, restFailureReason, ghFailureReason } from '../scripts/lib/github.mjs';
 
 /**
  * Issue #8: anonymous GitHub REST is capped at 60 requests/hour/IP.
@@ -24,13 +24,18 @@ function channels(options) {
   // Defaults are read off a plain object, not destructured in the signature:
   // lizard counts each destructuring default as a branch, which put this helper
   // at CCN 7 against the same ceiling the sources are held to.
-  const { gh, token, fetchImpl, curl } = options || {};
+  const { gh, token, fetchImpl, curl, egress } = options || {};
   return {
     hasGh: () => Boolean(gh),
     runGh: () => gh || { status: 1, stdout: '', stderr: 'not logged in' },
     token: () => token || '',
     fetchImpl: fetchImpl || null,
     curl: curl || noTransport,
+    // The egress answer is per process and sticky (see `resetEgress`). A test
+    // that injected a transport is not asking about this machine's proxy, so it
+    // says "proxy is fine" -- otherwise the rung the previous test set would
+    // decide, and the suite's result would depend on its own order.
+    egress: egress || (() => true),
   };
 }
 
@@ -135,4 +140,83 @@ test('when no channel is usable the reason names the missing credential', async 
   assert.equal(r.version, '');
   assert.match(r.reason, /gh 未登录|GH_TOKEN/);
   assert.match(r.reason, /匿名配额仅 60\/h/);
+});
+
+// ── egress: the proxy may be the thing that is broken ──────────────────────
+
+/**
+ * Measured 2026-12-15 on this machine, ABBA with ten calls per arm:
+ *
+ *   proxy variables removed  -> 10/10 `gh api` calls answered
+ *   proxy variables inherited -> 2/10
+ *
+ * `https_proxy` points at an egress proxy that completes CONNECT and then drops
+ * the TLS handshake, so `gh` reports `EOF` and no repository lookup ever answers
+ * -- while the same lookup DIRECTLY answers every time. `npm` was unaffected
+ * because its own proxy setting is `null`, which is why only the GitHub-backed
+ * rows went unverified.
+ *
+ * The direction of these two cases is the whole fix: "GitHub answers directly"
+ * means the child must be sent DIRECT, and inheriting the proxy is what broke.
+ */
+
+test('when GitHub answers directly, the child is sent direct', async () => {
+  resetEgress();
+  let sawEnv;
+  const r = await githubRelease('jqlang/jq', {
+    egress: () => true,
+    runGh: (args, env) => { sawEnv = env; return GH_OK; },
+  });
+  assert.equal(r.version, '2.16.1');
+  assert.ok(sawEnv, 'the child must get an explicit environment, not the inherited one');
+  for (const key of ['https_proxy', 'HTTPS_PROXY', 'NODE_USE_ENV_PROXY']) {
+    assert.equal(key in sawEnv, false, `${key} must not reach a direct GitHub child`);
+  }
+  // `no_proxy` stays: a mistyped one is its own configuration bug, and
+  // overriding it would hide that behind this one.
+  assert.equal('no_proxy' in sawEnv, true);
+  resetEgress();
+});
+
+test('when GitHub does NOT answer directly, the proxy is left alone', async () => {
+  // The other direction of the same decision, and the reason it cannot simply
+  // always drop the variables: on a machine whose only route is the proxy, that
+  // would turn a working reinstall into a failing one.
+  resetEgress();
+  let sawEnv = 'unset';
+  await githubRelease('jqlang/jq', {
+    egress: () => false,
+    runGh: (args, env) => { sawEnv = env; return GH_OK; },
+  });
+  assert.equal(sawEnv, undefined);
+  resetEgress();
+});
+
+test('the egress answer is asked once per process', async () => {
+  // It is a network round trip. Asking per lookup would double the cost of a
+  // round that already talks to eight sources.
+  resetEgress();
+  let probes = 0;
+  const deps = { egress: () => { probes += 1; return true; }, runGh: () => GH_OK };
+  await githubRelease('a/b', deps);
+  await githubRelease('c/d', deps);
+  assert.equal(probes, 1);
+  resetEgress();
+});
+
+test('the anonymous REST transport is corrected too, not only gh', async () => {
+  // `NODE_USE_ENV_PROXY=1` makes node, and every libcurl-based tool honouring
+  // the variables, take the same broken path. Fixing only `gh` would leave the
+  // fallback channel broken on exactly the machines that need it.
+  resetEgress();
+  let sawEnv = 'unset';
+  // Through the helper, so `hasGh` is false here: this case is about the
+  // transport a caller INJECTS, not about this machine's `gh`.
+  const r = await githubRelease('a/b', channels({
+    egress: () => true,
+    curl: (url, headers, env) => { sawEnv = env; return { status: 200, body: '{"tag_name":"v1.0.0"}', json: { tag_name: 'v1.0.0' } }; },
+  }));
+  assert.equal(r.version, '1.0.0');
+  assert.ok(sawEnv && !('https_proxy' in sawEnv));
+  resetEgress();
 });

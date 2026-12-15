@@ -1,4 +1,5 @@
 import { run } from './spawn.mjs';
+import { directEnv, githubApiReachable } from './cross-egress.mjs';
 import { semverOf } from './version.mjs';
 
 /**
@@ -34,6 +35,15 @@ import { semverOf } from './version.mjs';
  * A failed AUTHENTICATED attempt does not silently fall through to anonymous:
  * that would spend the scarce budget to answer a question already answered, and
  * it would report the anonymous result as if it were the whole story.
+ *
+ * AND WHEN THE PROXY IS THE ONE THAT BREAKS
+ * -----------------------------------------
+ * A fifth thing decides the SHAPE of every attempt: whether GitHub answers
+ * directly from this machine (`cross-egress.mjs`, measured 2026-12-15). When it
+ * does, GitHub children get an environment without the proxy variables, so a
+ * broken egress cannot make every lookup fail while the same lookup typed by
+ * hand at a prompt succeeds. The probe is once per process and is skipped when
+ * GitHub does not answer directly.
  */
 
 /** The reason when no credential source exists at all. */
@@ -42,10 +52,19 @@ export const NO_CREDENTIAL = '没有可用的 GitHub 通道（gh 未登录且无
 
 /** One GitHub release lookup: `{ version, reason }`, never a bare null. */
 export async function githubRelease(repo, deps = {}) {
-  const d = { ...GITHUB_DEPS, ...deps };
+  // The probe is defaulted from the seam this call was given, so a caller that
+  // injects its transport never starts a real request, and the correction the
+  // probe exists for is measured once rather than once per channel.
+  const d = { ...GITHUB_DEPS, ...deps, reach: null };
+  d.reach = d.egress || (() => apiReachable(d));
   const failures = [];
   const outcome = await runChannels(CHANNELS, d, repo, failures);
   return outcome || noAnswer(failures);
+}
+
+/** The probe, over whichever `run` the caller injected (the real one by default). */
+function apiReachable(d) {
+  return githubApiReachable({ run: d.runProbe || run });
 }
 
 /**
@@ -75,13 +94,18 @@ async function runChannels(channels, d, repo, failures) {
  *   answered  -> a version came back, stop and use it
  *   attempted -> a failure with a reason, worth reporting
  *   stop      -> an authenticated channel failed, so anonymous is not tried
+ *
+ * `unavailable` is checked BEFORE `answered` because the channels spread
+ * `{ available: true, ... }` into their answer: an unavailable channel has no
+ * version to answer with, and asking that question first would stop the chain
+ * on a channel that was never tried.
  */
 async function tryChannel(channel, d, repo) {
   const named = channel(d);
   const outcome = await named.ask(repo);
-  if (outcome.version) return { answered: true, version: outcome.version, channel: named.name, raw: outcome.raw };
   // A channel that could not even start is not an answer; try the next one.
   if (!outcome.available) return { answered: false, attempted: false, stop: false, channel: named.name };
+  if (outcome.version) return { answered: true, version: outcome.version, channel: named.name, raw: outcome.raw };
   return {
     answered: false,
     attempted: true,
@@ -148,10 +172,67 @@ async function viaFetch(url, fetchImpl) {
 
 const GITHUB_DEPS = {
   hasGh: () => Boolean(run('gh', ['--version'], { timeout: 10000 }).status === 0),
-  runGh: (args) => run('gh', args, { timeout: 30000 }),
+  runGh: (args, env) => run('gh', args, { timeout: 30000, env }),
   token: () => process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '',
   curl: null,
+  // `null` until `githubRelease` fills it: the reachability probe decides once
+  // per process whether GitHub is asked through the proxy (`cross-egress.mjs`),
+  // and a bare `githubRelease()` in one call never probes twice.
+  reach: null,
+  egress: null,
+  runProbe: null,
 };
+
+/** One reachability probe per process; `resetEgress()` forgets it for tests. */
+let reachable = null;
+
+/**
+ * Does GitHub answer DIRECTLY in this process, or must its traffic use the proxy?
+ *
+ * Cached for the life of the process: the answer is a property of this machine's
+ * egress, not of the repository, and a probe per lookup would double the cost of
+ * a round that already talks to eight sources. A probe that THROWS is read as
+ * "proxy is fine, go direct" -- the failure it would produce is already reported
+ * accurately, so the conservative default is the one users can diagnose.
+ */
+function reachableOnce(d) {
+  if (reachable === null) {
+    try {
+      reachable = Boolean(d.egress ? d.egress() : d.reach());
+    } catch {
+      reachable = true;
+    }
+  }
+  return reachable;
+}
+
+/** The environment a GitHub child should get, given this process's egress. */
+/**
+ * The environment a GitHub child should get, given where GitHub DOES answer.
+ *
+ * The direction of this ternary is the whole fix, and it was written backwards
+ * first: "GitHub answers directly" means the child must be made to go DIRECT
+ * (proxy variables removed); "GitHub does not answer directly" means the proxy
+ * may be the only route, so the child inherits it unchanged.
+ *
+ * Measured 2026-12-15, ABBA, 10 calls per arm, this machine: with the proxy
+ * variables removed 10/10 `gh api` calls answered; inheriting them, 2/10.
+ */
+function egressEnv(d) {
+  // Only this process's own proxy variables are overridden. A caller's explicit
+  // `env` is theirs, and silently rewriting it would hide their choice.
+  return reachableOnce(d) ? directEnv() : undefined;
+}
+
+/**
+ * Forget the cached egress answer, so the next lookup probes again.
+ *
+ * The probe is a network round trip, and a process whose first probe ran while
+ * the proxy was briefly down would otherwise go direct for its whole lifetime.
+ */
+export function resetEgress() {
+  reachable = null;
+}
 
 /** `gh api`: the credential the operator already has. */
 function ghCliChannel(d) {
@@ -159,7 +240,7 @@ function ghCliChannel(d) {
     name: 'gh',
     async ask(repo) {
       if (!d.hasGh()) return { available: false };
-      const r = d.runGh(['api', `repos/${repo}/releases/latest`, '--jq', '.tag_name']);
+      const r = d.runGh(['api', `repos/${repo}/releases/latest`, '--jq', '.tag_name'], egressEnv(d));
       // `gh api --jq .tag_name` is the one channel that knows the raw tag; REST
       // without --jq would too, but curl is not asked for the field.
       return { available: true, ...ghTagVerdict(r) };
@@ -174,7 +255,7 @@ function tokenChannel(d) {
     async ask(repo) {
       const token = d.token();
       if (!token) return { available: false };
-      return { available: true, ...(await restRelease(repo, { authorization: `Bearer ${token}` }, d)) };
+      return { available: true, ...(await restRelease(repo, { authorization: `Bearer ${token}` }, d, true)) };
     },
   };
 }
@@ -183,7 +264,7 @@ function tokenChannel(d) {
 function anonymousChannel(d) {
   return {
     name: 'anonymous',
-    ask: async (repo) => ({ available: true, ...(await restRelease(repo, {}, d)) }),
+    ask: async (repo) => ({ available: true, ...(await restRelease(repo, {}, d, true)) }),
   };
 }
 
@@ -194,10 +275,14 @@ function anonymousChannel(d) {
  * global `fetch` so the HTTP status and rate-limit headers are available --
  * `fetch` behind a redirect or with an opaque error loses both, and both are
  * the evidence this function exists to report.
+ *
+ * `githubTraffic` says this request goes to a GitHub endpoint, so the egress
+ * policy applies; the injected test transports are not given an `env` at all.
  */
-async function restRelease(repo, headers, d) {
+async function restRelease(repo, headers, d, githubTraffic = false) {
   const curl = d.curl || runCurl;
-  const r = await curl(`https://api.github.com/repos/${repo}/releases/latest`, headers);
+  const env = githubTraffic ? egressEnv(d) : undefined;
+  const r = await curl(`https://api.github.com/repos/${repo}/releases/latest`, headers, env);
   if (r.json?.tag_name) return { version: semverOf(r.json.tag_name), reason: '', raw: r.json.tag_name };
   return { version: '', reason: restFailureReason(r) };
 }
@@ -248,11 +333,13 @@ export function ghFailureReason(r, text) {
  * header are the diagnosis; `spawnSync` keeps this consistent with every other
  * probe in this codebase, which matters for the injected-timeout tests.
  */
-export function runCurl(url, headers = {}) {
+export function runCurl(url, headers = {}, env = undefined) {
   const args = ['-sS', '--max-time', '20', '-w', '\n%{http_code}', '-H', 'accept: application/vnd.github+json'];
   for (const [k, v] of Object.entries(headers)) args.push('-H', `${k}: ${v}`);
   args.push(url);
-  const r = run('curl', args, { timeout: 25000 });
+  // `env` is undefined for callers that did not say: `run` then uses the
+  // inherited environment, exactly as before this parameter existed.
+  const r = run('curl', args, { timeout: 25000, env });
   return parseCurlOutput(r);
 }
 

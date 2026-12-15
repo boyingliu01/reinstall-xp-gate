@@ -107,10 +107,34 @@ function failureOf(r) {
   return null;
 }
 
-/** Paths out of `git status --porcelain` (offset) or `git diff --name-only`. */
-function parseStatus(stdout, isDiff) {
-  const lines = String(stdout || '').split('\n').filter(Boolean);
-  return lines.map((line) => (isDiff ? line : line.slice(STATUS_PREFIX_LENGTH)).trim()).filter(Boolean);
+/**
+ * Paths out of `git status --porcelain` or `git diff --name-only`.
+ *
+ * The two formats need different offsets, and getting one of them wrong selects
+ * the wrong tier -- or, as here, crashes the selector outright.
+ */
+export function parseStatus(stdout, isDiff) {
+  return statusLines(stdout).map((line) => (isDiff ? line : porcelainPath(line)).trim()).filter(Boolean);
+}
+
+/** `git status --porcelain` prefixes two status columns and a space. */
+const STATUS_PREFIX_LENGTH = 3;
+
+function statusLines(stdout) {
+  return String(stdout || '').split('\n').filter(Boolean);
+}
+
+/**
+ * The path on a porcelain line, which is a rename when it contains ` -> `.
+ *
+ * A renamed file reaches the tier decision as its DESTINATION: that is the file
+ * that now exists and whose content a check would run against. Slicing a rename
+ * line at column 3 yields `old -> new`, which matches no rule and silently falls
+ * into the "unclassifiable" tier -- the silent pass this selector exists to stop.
+ */
+function porcelainPath(line) {
+  const cut = line.slice(STATUS_PREFIX_LENGTH);
+  return cut.includes(' -> ') ? cut.split(' -> ').pop() : cut;
 }
 
 /** Files this change touches: working tree + staged, or a ref diff. */

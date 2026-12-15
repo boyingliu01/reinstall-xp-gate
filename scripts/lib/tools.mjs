@@ -1,4 +1,5 @@
 import { runNpm, toolVersion, which, run } from './proc.mjs';
+import { directEnv } from './cross-egress.mjs';
 import { semverOf, cmpVersion, versionConflict } from './version.mjs';
 import {
   PACKAGE_INSTALL_TIMEOUT_MS,
@@ -384,9 +385,16 @@ export async function toolReport(deps = {}) {
   return rows;
 }
 
-/** `install -g <pkg>@latest` through npm; the exit code is the verdict. */
+/**
+ * `install -g <pkg>@latest` through npm; the exit code is the verdict.
+ *
+ * Direct for the reason `cross-egress.mjs` measured: `npm`'s own proxy setting
+ * is `null`, but it inherits `https_proxy` from this process, and the egress
+ * proxy here turns a one-second registry call into a 69-second one. The lookup
+ * in `npm-probe.mjs` is corrected the same way.
+ */
 function upgradeNpm(row, d) {
-  const r = d.runNpm(['install', '-g', `${row.pkg}@latest`], { stdio: 'inherit', timeout: PACKAGE_INSTALL_TIMEOUT_MS });
+  const r = d.runNpm(['install', '-g', `${row.pkg}@latest`], { stdio: 'inherit', timeout: PACKAGE_INSTALL_TIMEOUT_MS, env: directEnv() });
   return r.status ?? 1;
 }
 

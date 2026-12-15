@@ -4,6 +4,54 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-15
+
+### Added
+
+- **`scripts/lib/cross-egress.mjs`: every registry lookup is now corrected for a
+  broken egress proxy.** Measured 2026-12-15 on this machine, ABBA with ten calls
+  per arm: with the proxy variables removed, `gh api` answered 10/10; inheriting
+  them, 2/10. `curl` to the same URL: 0/8 proxied, 8/8 direct. `pip index` and
+  `npm view` inherited the same broken route.
+
+  The proxy completes TCP and answers `CONNECT 200`, then drops the TLS handshake
+  (`curl: (35) SSL routines::unexpected eof while reading`, `gh: EOF`). The
+  consequence was not a hard failure but a **silent downgrade**: three binary
+  tools reported `unverified` forever, and `pnpm` fell back to its own cached
+  metadata and announced "the latest release is 0.41.139" for a package whose
+  actual latest was 0.41.140 -- indistinguishable from a stale mirror.
+
+  A probe now decides once per process whether each host answers directly, and
+  GitHub, npm and PyPI children get an environment with the proxy-routing
+  variables removed when it does. `no_proxy` is deliberately left alone: a
+  mistyped one is its own configuration bug, and overriding it would trade one
+  silent failure for another.
+
+### Fixed
+
+- **`npm run check` crashed on every invocation that reached `git status`.**
+  `parseStatus` sliced porcelain output by `STATUS_PREFIX_LENGTH`, a constant
+  that was never defined -- a `ReferenceError` introduced in 2.1.1 when the
+  function was extracted. Nothing noticed for four releases because every test
+  called `chooseTier`/`planFor` with a hand-written file list, and the code that
+  reads git had no test at all. The advertised verification entry point was
+  dead while `npm test` stayed green.
+
+- **A renamed file selected the wrong check tier.** `git status --porcelain`
+  reports a rename as `old -> new`; slicing at column 3 yields the whole
+  sentence, which matches no tier rule and fell into "unclassifiable" -- for a
+  change that edits a library module shares the cheapest-looking path.
+
+- **`npm view` took 69 s per lookup instead of 0.8 s.** Same root cause as the
+  registry correction above: a single `npm view` inherited the proxy and spent
+  its whole budget on a TLS handshake that never completed. This is what made
+  the `tool-upgrade` suite take 138 s on some runs and 2 s on others.
+
+- **`pip` and PyPI lookups answered nothing at all.** `lizard` and `checkov`
+  reported "cannot determine the latest version" on every run. Node 24's global
+  `fetch` honours `NODE_USE_ENV_PROXY` with no per-call opt-out, so the PyPI
+  fallback now runs over `curl` through the same direct path.
+
 ## [2.2.4] - 2026-12-12
 
 ### Fixed

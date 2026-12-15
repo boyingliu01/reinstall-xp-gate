@@ -1,4 +1,5 @@
 import { runNpm } from './proc.mjs';
+import { directEnv } from './cross-egress.mjs';
 import { remember } from './latest-cache.mjs';
 import { pypiLatest } from './registries.mjs';
 
@@ -165,7 +166,13 @@ function nextRetryDelay(state) {
  */
 function attemptLookup(args, runNpmImpl, startedAt, isFirst) {
   const budget = attemptBudget(startedAt, isFirst);
-  const r = runNpmImpl(args, { timeout: budget });
+  // The registry is asked DIRECTLY, for the reason `cross-egress.mjs` measured:
+  // a broken egress proxy turns a 0.9 s lookup into a 69 s one (same answer,
+  // 62 attempts/s worth of retries waiting on a TLS handshake that never
+  // completes), and `npm view` inherits those variables from this process even
+  // though `npm`'s own proxy setting is `null`. Injected `runNpm` stubs ignore
+  // the options object, so this reaches only the real call.
+  const r = runNpmImpl(args, { timeout: budget, env: directEnv() });
   const version = r?.status === 0 ? String(r.stdout || '').trim() : '';
   if (version) return { version, budget };
   return { error: classifyNpmFailure(r), permanent: isPermanentFailure(r), budget };

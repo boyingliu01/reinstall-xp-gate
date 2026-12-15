@@ -3,6 +3,7 @@ import path from 'node:path';
 import { runNpm, which, run } from './proc.mjs';
 import { semverOf } from './version.mjs';
 import { remember } from './latest-cache.mjs';
+import { directEnv, directFetch } from './cross-egress.mjs';
 import { fetchJsonVersion, pypiLatest } from './registries.mjs';
 
 export { fetchJsonVersion, pypiLatest } from './registries.mjs';
@@ -91,16 +92,43 @@ export async function pipLatest(pkg, deps = {}) {
   const hit = remember(`pip:${pkg}`, () => '');
   if (hit.cached) return hit.version;
 
-  const py = d.pythonBin();
-  const found = py
-    ? indexVersionField(d.run(py, ['-m', 'pip', 'index', 'versions', pkg], { timeout: 45000 }))
-    : null;
+  const found = indexLookup(pkg, d);
   if (found) {
     remember(`pip:${pkg}`, () => found);
     return found;
   }
-  // Fall back to PyPI JSON; that answer is cached by `pypiLatest` itself.
-  return d.pypiLatest(pkg);
+  // Fall back to PyPI JSON; that answer is cached by `pypiLatest` itself, and
+  // the transport is corrected because `fetch` cannot opt out per call.
+  return d.pypiLatest(pkg, directTransport(d));
+}
+
+/**
+ * `pip index versions` for one package, or null when it cannot answer.
+ *
+ * DIRECT, for the reason `cross-egress.mjs` measured: `pip` inherits the egress
+ * proxy from this process, and that proxy dies in the TLS handshake here -- so
+ * the lookup answered nothing and read as "cannot determine the latest version"
+ * (measured 2026-12-15: lizard and checkov, every run).
+ *
+ * Split out of `pipLatest` to keep that function under this project's CCN
+ * ceiling of 5; the two probes it wraps are one decision.
+ */
+function indexLookup(pkg, d) {
+  const py = d.pythonBin();
+  if (!py) return null;
+  const args = ['-m', 'pip', 'index', 'versions', pkg];
+  return indexVersionField(d.run(py, args, { timeout: 45000, env: directEnv() }));
+}
+
+/**
+ * The PyPI fallback's transport: `fetch`-shaped, but on curl without the proxy.
+ *
+ * `pypiLatest(pkg, fetchImpl)` takes the transport as its second parameter, so
+ * this is where the correction lives rather than inside `registries.mjs`.
+ */
+function directTransport(d) {
+  if (d.fetchImpl) return d.fetchImpl;
+  return (url, init) => directFetch(url, { timeout: init?.signal?.timeout ?? 8000, run: d.run });
 }
 
 /**
