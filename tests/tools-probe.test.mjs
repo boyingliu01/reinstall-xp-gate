@@ -344,7 +344,14 @@ test('a failed pip upgrade says so instead of leaving the old build in place sil
 test('pip upgrade propagates a failing install status', () => {
   const code = upgradeTool(
     { name: 'lizard', kind: 'pip', pkg: 'lizard' },
-    { pythonBin: () => '/usr/bin/python3', run: () => fail(2) },
+    {
+      // Same seam mismatch as the test above: `pythonBin` is not consulted, so
+      // the real lookup decided the outcome and CI -- where lizard is not
+      // installed -- returned 1 before any install was attempted (2026-12-15).
+      pipToolRuntime: () => ({ path: '/usr/bin/lizard', interpreter: '/usr/bin/python3', version: '1.25.1' }),
+      pythonBin: () => '/usr/lib/should-not-be-used/python',
+      run: () => fail(2),
+    },
   );
   assert.equal(code, 2);
 });
