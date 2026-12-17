@@ -89,6 +89,20 @@ export const MUTATIONS = [
     breaks: "'reinstall leaves the tools current' -- the exact regression this release reverses",
   },
   {
+    name: "the check runs even when --no-check-tools is given",
+    file: 'scripts/reinstall.mjs',
+    from: "const toolRows = noCheckTools ? [] : await toolReport({ checkBinaries: true });",
+    to: "const toolRows = await toolReport({ checkBinaries: true });",
+    breaks: "the flag costs the same 10 s and seven network queries it exists to save (measured 2026-12-17)",
+  },
+  {
+    name: "the closing verify re-buys the lookups",
+    file: 'scripts/reinstall.mjs',
+    from: "  if (noCheckTools) reuse.push('--no-check-tools');",
+    to: "",
+    breaks: "verify runs its own toolReport and pays the seven queries again -- the cost moves instead of going",
+  },
+  {
     name: "dead roots come from the scan taken before install-skill ran",
     file: 'scripts/lib/residue.mjs',
     from: "  return prunableRoots(rootsNow.filter((root) => !installDirs.has(root.dir)));",

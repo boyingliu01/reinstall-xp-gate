@@ -4,6 +4,43 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.5.0] - 2026-12-17
+
+### Added
+
+- **`--no-check-tools`: skip the check, not just the upgrade.** The flag this
+  skill already had (`--no-upgrade-tools`, 2.2.0) was skipping the FREE step.
+  MEASURED 2026-12-17 on this machine (load 0.32-0.84, three samples), splitting
+  stage 3 inside one process against one run cache:
+
+  | what | cost |
+  |---|---|
+  | cold `toolReport({checkBinaries: true})` | **11.57 / 10.27 s**, 7 network queries |
+  | the same call with the run cache warm | 4.2 s (local probes only) |
+  | `upgradeAll` over a toolchain already current, dry | **1 ms** |
+
+  The upgrade costs 1 ms because every lookup it needs was already written into
+  the run cache by the check that ran immediately before it -- so the older flag
+  left the ten-second half running and stopped the one that cost nothing. The
+  seven queries are `npm:jscpd`, `pip:{lizard,checkov,semgrep}` and
+  `github:{hadolint,gitleaks,jqlang/jq}` (`npx` rides with node).
+
+  The flag skips `toolReport` in stage 3 **and** passes itself to the closing
+  `verify`; without that second half the cost would only move, because a stage 3
+  that never queries leaves nothing in the cache for verify to hit. Worth about
+  **14-16 s** across the two. The dry-run hint names it, because a flag nobody
+  is told about at the moment they choose how to run is not a flag.
+
+  **The price, chosen deliberately:** no `toolRows` means no `missing` row, and
+  `verify`'s `gate tools` reports SKIP rather than FAIL. `xp-gate doctor` still
+  probes every tool, but upstream `doctor-tool-checks.js` grades an absent tool
+  `WARN`, never `FAIL` -- so a missing gate tool no longer fails a reinstall.
+  `--no-upgrade-tools` remains the slower option that keeps that FAIL.
+
+- **`verify --no-check-tools`** on its own: `gate tools` reports SKIP instead of
+  comparing. SKIP, not PASS -- nothing was compared, and the row must not read
+  as if it had been.
+
 ## [2.4.0] - 2026-12-17
 
 ### Removed

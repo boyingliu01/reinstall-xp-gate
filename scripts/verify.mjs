@@ -22,6 +22,10 @@ const skillRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
+// What `reinstall --no-check-tools` passes down so the closing verify does not
+// re-buy the seven lookups the run just chose not to make -- they are only free
+// when that stage is what put them in the run cache.
+const noCheckTools = args.includes('--no-check-tools');
 const asJson = args.includes('--json');
 const network = args.includes('--network');
 const checks = [];
@@ -392,8 +396,13 @@ else {
   }
 }
 
-if (quick) {
-  add('gate tools', 'SKIP', '--quick 跳过：未比对工具最新版')
+if (quick || noCheckTools) {
+  // SKIP, not PASS: nothing was compared, and this row must not read as if it
+  // had been. `--quick` skips the version comparison; `--no-check-tools` skips
+  // existence and version both, which is the stronger claim to give up.
+  add('gate tools', 'SKIP', noCheckTools
+    ? '--no-check-tools 跳过：未核对门禁工具的存在性与最新版'
+    : '--quick 跳过：未比对工具最新版');
 } else {
   // Every tool is looked up, binaries included. This flag used to opt the
   // binary rows back in (#14); leaving it out is what let a stale hadolint

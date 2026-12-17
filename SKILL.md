@@ -114,11 +114,13 @@ node "<skill>/scripts/verify.mjs"              # 验收，FAIL 时退出码 1
 | install | `--include-all` | 连判定为残留的配置目录也分发（默认跳过） |
 | preflight | `--dry-run` | 不写 run 目录，只打印基线 |
 | reinstall | `--apply` | 默认 dry-run；加它才执行卸载/安装 |
-| reinstall | `--no-upgrade-tools` | 跳过依赖工具升级（默认升级；跳过后 `verify` 会报落后） |
+| reinstall | `--no-upgrade-tools` | 只跳过**升级**；查询照跑——真正花钱的是检查，见下「检查才是花钱的那步」 |
+| reinstall | `--no-check-tools` | 连**检查**一起跳过（隐含 `--no-upgrade-tools`）：阶段 3 不跑 `toolReport`，收尾 `verify` 的 `gate tools` 行 = SKIP；约省 14–16 s |
 | reinstall | `--check-binaries` | 兼容保留：二进制工具的最新版现在**默认就查**，这个参数不再改变行为 |
 | reinstall | `--clean-project-hooks` | 删除当前仓库 `.git/hooks` 里含 xp-gate 标记的钩子（默认保留） |
 | reinstall | `--no-verify` | 跳过最后的 verify（不推荐） |
 | verify | `--quick` | 跳过网络探测（npm latest / PyPI / GitHub）与工具版本比对 |
+| verify | `--no-check-tools` | `gate tools` 行报 SKIP（`reinstall --no-check-tools` 会自动带上，也可单独用） |
 | verify | `--json` | 输出机器可读结果 |
 
 退出码：`reinstall` 只有在中止或 verify FAIL 时非 0；`verify` 有任一 FAIL 即返回 1。
@@ -137,7 +139,7 @@ Windows 下若 `node` 不在 PATH，用 `"/c/Program Files/nodejs/node.exe"` 加
 | 0 快照 | 版本三件套、`doctor --json`、hooksPath、`.delphi-config.json` 外部快照 | 快照文件存在且非空 |
 | 1 卸载 | `uninstall --global --purge`；补清 skill 副本 / `git-hooks-template` / 项目钩子；`npm uninstall -g` | 配置目录、`.uninstall-backup`、旧 skill 副本均不存在 |
 | 2 安装 | 恢复 `.delphi-config.json` → `npm i -g @latest` → `install --global` → `update-hooks --global` | 安装版本 = registry latest；`mode=global` |
-| 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep/npx/jq；随后**升级到可达最新**（npm/pip/二进制） | 全部存在；每个工具要么已是最新，要么已升级成功，要么在 WARN 里点名（不会静默当最新） |
+| 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep/npx/jq；随后**升级到可达最新**（npm/pip/二进制）。`--no-check-tools` 时整段跳过 | 全部存在；每个工具要么已是最新，要么已升级成功，要么在 WARN 里点名（不会静默当最新）。跳过时报一条 WARN，且 `verify` 的 `gate tools` 行为 SKIP |
 | 4 skill | 发布包 `skills/*` 为唯一事实源，逐个 agent 比对 | 每个 agent 根下集合 = 发布包集合，内容哈希一致 |
 | 5 插件 | Qoder 钩子、OpenCode 包、DSH profile 包、Claude 插件（如启用）；**运行中的 DSH 是否已加载新插件** | 插件版本 = **插件自己的** latest（与 CLI 版本无关）；Qoder 原生 `delphi-*.md` 数量为 0；`dsh plugin loaded` 不 FAIL |
 | 6 行为 | `doctor`、`doctor delphi`、**灰盒注入测试**、`delphi-review` 冒烟 | 无 FAIL；SKIP 有解释；门禁真拦住注入的缺陷 |
@@ -271,6 +273,35 @@ Gate 2 不阻塞构建，代价只是重复代码这条信号缺失。
 末行是 `依赖工具：N 个已升级，M 个已是最新，K 个未升级（见上方 WARN）`；
 `verify` 的 `gate tools` 行只要有一个工具落后就是 WARN（`advisory` 也一样），
 不再出现"行里印着 `2.15.1 -> 2.16.1`、判定却是 PASS"。
+
+### 检查才是花钱的那步（`--no-check-tools`，2026-12-17 实测）
+
+**`--no-upgrade-tools` 挡错了地方。** 同一进程、同一份运行内缓存下拆开测
+（load 0.32–0.84，三次采样）：
+
+| 实测项 | 数值 |
+|---|---|
+| 冷启动 `toolReport({checkBinaries: true})` | **11.57 / 10.27 s**（首跑 38.55 s 含预热），**7 个真实网络查询** |
+| 同一调用、运行内缓存已热 | 4.2 s（只剩本地探测） |
+| `upgradeAll`（全部已是最新，dry） | **1 ms** |
+
+升级只要 1 毫秒，是因为它需要的每一次查询都已由**紧接着跑过的检查**写进了
+运行内缓存。所以 2.2.0 那个开关省掉的是免费的一步，真正花 10 秒的一步照跑。
+
+7 个查询是 `npm:jscpd`、`pip:{lizard,checkov,semgrep}`、
+`github:{hadolint,gitleaks,jqlang/jq}`（`npx` 随 node 走，无查询）。
+
+**`--no-check-tools` 挡的才是这一步**：阶段 3 不再跑 `toolReport`，并把同一个开关
+传给收尾的 `verify`——不传的话成本只是从阶段 3 挪到 `verify`，因为阶段 3 一旦不查，
+缓存里就没有可命中的条目。跨两处约省 **14–16 s**。
+
+**代价（有意选择，不是疏漏）**：没有 `toolRows` 就没有 `missing` 行，`verify` 的
+`gate tools` 也报 SKIP 而不是 FAIL。`xp-gate doctor` 照样探测每个工具，但上游
+`doctor-tool-checks.js` 对缺失工具给的是 `WARN`、不是 `FAIL`——
+**所以缺失门禁工具不再让重装失败**。工具链已知良好、只是不想付网络时用它；
+否则用 `--no-upgrade-tools`，它省得少但不丢这条 FAIL。
+
+dry-run 的结尾提示会点名这个开关，因为没人告诉你的参数等于不存在。
 
 ### `full-tree.mjs`：全树复杂度，问 xp-gate 而不是自己量
 

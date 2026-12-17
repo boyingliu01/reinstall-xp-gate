@@ -18,7 +18,7 @@ npm 全局包都不会被清掉。**只跑两条命令会得到一个「看起�
 | 0 快照 | 版本三件套、`doctor --json`、hooksPath、`.delphi-config.json` 外部快照 | 快照存在且非空 |
 | 1 卸载 | `uninstall --global --purge`；补清 skill 副本 / 钩子模板 / 项目钩子；`npm uninstall -g` | 残留目录均不存在 |
 | 2 安装 | 恢复配置 → `npm i -g @latest` → `install --global` → `update-hooks --global` | 安装版本 = registry latest |
-| 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep 等 | 全部存在；npm/pip 系可达最新 |
+| 3 工具 | 解析真实 PATH，比对 jscpd/lizard/checkov/hadolint/gitleaks/semgrep 等（`--no-check-tools` 时整段跳过） | 全部存在；npm/pip 系可达最新 |
 | 4 skill | 发布包 `skills/*` 为唯一事实源，逐 agent 比对 | 集合与内容哈希一致 |
 | 5 插件 | Qoder 钩子、OpenCode 包、DSH profile 包、Claude 插件 | 版本 = CLI 版本 |
 | 6 行为 | `doctor`、临时 repo 真实提交、`delphi-review` 冒烟 | 无 FAIL；pre-commit 真被触发 |
@@ -42,10 +42,12 @@ node scripts/verify.mjs                # 验收，FAIL 时退出码 1
 | install | `--include-all` | 连判定为残留的配置目录也分发（默认跳过） |
 | preflight | `--dry-run` | 不写 run 目录，只打印基线 |
 | reinstall | `--apply` | 默认 dry-run；加它才执行卸载/安装 |
-| reinstall | `--no-upgrade-tools` | 跳过依赖工具升级（默认每次都会把工具升到可达最新） |
+| reinstall | `--no-upgrade-tools` | 只跳过**升级**；查询照跑——真正花钱的是检查 |
+| reinstall | `--no-check-tools` | 连**检查**一起跳过（隐含 `--no-upgrade-tools`），约省 14–16 s；代价是缺失门禁工具不再让重装失败 |
 | reinstall | `--clean-project-hooks` | 删除当前仓库 `.git/hooks` 里含 xp-gate 标记的钩子 |
 | reinstall | `--no-verify` | 跳过最后的 verify（不推荐） |
 | verify | `--quick` | 跳过网络探测与工具版本比对 |
+| verify | `--no-check-tools` | `gate tools` 行报 SKIP（`reinstall --no-check-tools` 会自动带上） |
 | verify | `--json` | 输出机器可读结果 |
 
 产物目录：`~/.local/share/xp-gate/reinstall-runs/<时间戳>/`（配置快照、`baseline.json`、卸载前备份的 `residue/`）。

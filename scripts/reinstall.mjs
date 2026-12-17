@@ -29,6 +29,9 @@ const skillRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const noUpgradeTools = args.includes('--no-upgrade-tools');
+// Skips the CHECK as well as the upgrade -- see stage 3 for the measurement
+// that makes the distinction worth its own flag.
+const noCheckTools = args.includes('--no-check-tools');
 const cleanProjectHooks = args.includes('--clean-project-hooks');
 const skipVerify = args.includes('--no-verify');
 const noCache = args.includes('--no-cache');
@@ -279,43 +282,72 @@ if (apply && rebuild) {
 }
 
 section('3/6 依赖工具');
-// Every tool's newest version is looked up, binaries included. `--check-binaries`
-// used to opt that in because a binary's newest version was labelled advisory
-// (issue #14); it is now the default, and the flag only exists as the documented
-// way to say it out loud.
-const toolRows = await toolReport({ checkBinaries: true });
-table(
-  ['tool', 'kind', 'installed', 'latest', 'status', 'interpreter'],
-  toolRows.map((r) => [
-    r.name,
-    r.kind,
-    r.present ? r.version || '?' : '(missing)',
-    r.latest || '?',
-    r.status,
-    // ISSUE #7: the interpreter the gate actually runs this tool under. It is
-    // routinely NOT the first `python` on PATH, and an upgrade aimed at the
-    // wrong one reports success while changing nothing.
-    (r.interpreter || '').replace(HOME, '~'),
-  ])
-);
-// A split install (two interpreters, two versions) is a real defect the old
-// report could not express: it silently picked one and called the tool current.
-for (const r of toolRows.filter((row) => row.versionConflict)) item('WARN', `${r.name}: ${r.versionConflict}`);
-const missing = toolRows.filter((r) => r.status === 'missing');
-const unverified = toolRows.filter((r) => r.status === 'unverified');
-const advisory = toolRows.filter((r) => r.status === 'advisory');
-if (missing.length) item('FAIL', `缺失 ${missing.length} 个: ${missing.map((r) => r.name).join(', ')}（运行 xp-gate install-tools 或手工安装）`);
-if (unverified.length) {
-  // Issue #8: name the actual reason when the probe could report one -- "quota
-  // exhausted, resets at 18:12" and "network unreachable" are different facts.
-  const why = unverified.map((r) => `${r.name}${r.latestReason ? `（${r.latestReason}）` : ''}`).join('; ');
-  item('WARN', `无法判定最新版 ${unverified.length} 个：${why}`);
-}
-if (advisory.length) {
-  // Only reachable for a tool this skill has no release layout for (jq). It is
-  // advisory about INSTALLING, not about being current: the upgrade pass below
-  // still looks its version up and reports it.
-  item('INFO', `advisory（本 skill 不自动安装，仅报告）: ${advisory.map((r) => r.name).join(', ')}`);
+/**
+ * `--no-check-tools`: skip this stage's `toolReport` entirely.
+ *
+ * MEASURED 2026-12-17 (load 0.32-0.84, three samples): the CHECK is the
+ * expensive half of this stage, not the upgrade.
+ *
+ *   cold `toolReport({checkBinaries: true})`   11.57 / 10.27 s  (7 network queries)
+ *   the same call with the run cache warm       4.2 s            (local probes only)
+ *   `upgradeAll` over a toolchain already current, dry    1 ms
+ *
+ * The upgrade costs 1 ms because every lookup it needs was already written into
+ * the run cache by the check that ran immediately before it. So
+ * `--no-upgrade-tools` -- the flag this skill shipped in 2.2.0 -- skipped the
+ * FREE step while leaving the 10-second one running; `--no-check-tools` is what
+ * skips the paid one. Across this stage and the closing verify it is worth about
+ * 14-16 s.
+ *
+ * WHAT IS GIVEN UP, chosen deliberately: without `toolReport` there is no
+ * `missing` row, and the closing `verify` gets `--no-check-tools` too, so its
+ * `gate tools` row reports SKIP instead of FAIL. `xp-gate doctor` still probes
+ * every tool, but `doctor-tool-checks.js` grades an absent tool `WARN`, never
+ * `FAIL` -- so a missing gate tool no longer fails a reinstall. That is the
+ * price of this flag; use it when the toolchain is known good and the network
+ * is the thing being avoided.
+ */
+const toolRows = noCheckTools ? [] : await toolReport({ checkBinaries: true });
+if (noCheckTools) {
+  item('WARN', '已跳过门禁工具的检查与升级（--no-check-tools）：未核对存在性，也未查询最新版；收尾 verify 的 gate tools 行同样为 SKIP');
+} else {
+  // Every tool's newest version is looked up, binaries included. `--check-binaries`
+  // used to opt that in because a binary's newest version was labelled advisory
+  // (issue #14); it is now the default, and the flag only exists as the documented
+  // way to say it out loud.
+  table(
+    ['tool', 'kind', 'installed', 'latest', 'status', 'interpreter'],
+    toolRows.map((r) => [
+      r.name,
+      r.kind,
+      r.present ? r.version || '?' : '(missing)',
+      r.latest || '?',
+      r.status,
+      // ISSUE #7: the interpreter the gate actually runs this tool under. It is
+      // routinely NOT the first `python` on PATH, and an upgrade aimed at the
+      // wrong one reports success while changing nothing.
+      (r.interpreter || '').replace(HOME, '~'),
+    ])
+  );
+  // A split install (two interpreters, two versions) is a real defect the old
+  // report could not express: it silently picked one and called the tool current.
+  for (const r of toolRows.filter((row) => row.versionConflict)) item('WARN', `${r.name}: ${r.versionConflict}`);
+  const missing = toolRows.filter((r) => r.status === 'missing');
+  const unverified = toolRows.filter((r) => r.status === 'unverified');
+  const advisory = toolRows.filter((r) => r.status === 'advisory');
+  if (missing.length) item('FAIL', `缺失 ${missing.length} 个: ${missing.map((r) => r.name).join(', ')}（运行 xp-gate install-tools 或手工安装）`);
+  if (unverified.length) {
+    // Issue #8: name the actual reason when the probe could report one -- "quota
+    // exhausted, resets at 18:12" and "network unreachable" are different facts.
+    const why = unverified.map((r) => `${r.name}${r.latestReason ? `（${r.latestReason}）` : ''}`).join('; ');
+    item('WARN', `无法判定最新版 ${unverified.length} 个：${why}`);
+  }
+  if (advisory.length) {
+    // Only reachable for a tool this skill has no release layout for (jq). It is
+    // advisory about INSTALLING, not about being current: the upgrade pass below
+    // still looks its version up and reports it.
+    item('INFO', `advisory（本 skill 不自动安装，仅报告）: ${advisory.map((r) => r.name).join(', ')}`);
+  }
 }
 /**
  * Stage 3's second half: bring every tool to the newest reachable release.
@@ -333,6 +365,9 @@ if (advisory.length) {
  * run: the old version still works, and Gate 7 runs whatever is installed.
  */
 async function upgradeStage({ apply, rows }) {
+  // Already reported once at the top of stage 3; a second line here would read
+  // as two separate problems when it is one decision.
+  if (noCheckTools) return [];
   if (noUpgradeTools) {
     item('WARN', '已跳过依赖工具升级（--no-upgrade-tools）：本次重装后工具可能不是最新版');
     return [];
@@ -483,6 +518,10 @@ if (skipVerify) {
   const snapshot = path.join(runDir, 'baseline.json');
   const reuse = isFile(snapshot) ? ['--doctor-from', snapshot] : [];
   if (!reuse.length) log('没有 baseline.json，收尾 verify 将自行运行 doctor');
+  // The closing verify must not re-buy what this run chose not to check: it
+  // would otherwise run its own `toolReport` and pay the seven lookups again --
+  // they are only free when THIS stage is what put them in the run cache.
+  if (noCheckTools) reuse.push('--no-check-tools');
   const r = spawnSync(process.execPath, [verify, ...reuse], { stdio: 'inherit', timeout: VERIFY_TIMEOUT_MS });
   log(`verify 退出码 ${r.status}`);
   if (r.status !== 0) process.exit(r.status ?? 1);
@@ -491,7 +530,8 @@ if (skipVerify) {
 }
 
 if (!apply) {
-  console.log('\n当前为 dry-run。确认无误后加 --apply 执行（依赖工具会自动升级到最新版）。');
+  console.log('\n当前为 dry-run。确认无误后加 --apply 执行（依赖工具会自动升级到最新版；');
+  console.log('加 --no-check-tools 可连检查一起跳过，省约 14-16 s 的网络与本地探测）。');
 }
 if (apply && !rebuild) {
   console.log('\n本次未做破坏性重装（版本已是最新）。配置目录里的残留与手工改动因此原样保留；');

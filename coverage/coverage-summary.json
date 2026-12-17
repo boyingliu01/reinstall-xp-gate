@@ -1,16 +1,16 @@
 {
   "total": {
     "lines": {
-      "pct": 92.57
+      "pct": 92.62
     },
     "branches": {
-      "pct": 88.7
+      "pct": 88.65
     },
     "functions": {
       "pct": 89.36
     },
     "statements": {
-      "pct": 92.57
+      "pct": 92.62
     }
   },
   "check.mjs": {
@@ -575,16 +575,16 @@
   },
   "reinstall.mjs": {
     "lines": {
-      "pct": 56.31
+      "pct": 58.63
     },
     "branches": {
-      "pct": 46.97
+      "pct": 44.93
     },
     "functions": {
       "pct": 61.29
     },
     "statements": {
-      "pct": 56.31
+      "pct": 58.63
     }
   },
   "fixtures.mjs": {
