@@ -220,7 +220,7 @@ DSH profile 的 `package.json` 里有 `link:` 协议依赖（本机是 `llmveto-
 |---|---|---|
 | 1 静态 | 磁盘一致性（版本、hooks、skill 副本、插件） | `verify.mjs --quick --json` |
 | 2 灰盒 | 门禁是否真的拦住注入的缺陷 | `xp-gate check <id>`，实验组 + 对照组 |
-| 3 盲区/存量 | 全量扫描 `.mjs`/`.cjs`（不依赖变更集）；0.41.108 起扩展名盲区已由上游修好，故为第二意见 | `hp-gate.mjs`（见下） |
+| 3 全树 | 整棵树跑一遍 xp-gate 自己的 Gate 3（`GATE_SCOPE=all`），不看变更集；`SKIPPED` 判失败 | `hp-gate.mjs` 的后继：`full-tree.mjs`（见下） |
 
 ```bash
 node scripts/audit.mjs          # 三层一起
@@ -272,71 +272,57 @@ Gate 2 不阻塞构建，代价只是重复代码这条信号缺失。
 `verify` 的 `gate tools` 行只要有一个工具落后就是 WARN（`advisory` 也一样），
 不再出现"行里印着 `2.15.1 -> 2.16.1`、判定却是 PASS"。
 
-### `hp-gate.mjs`：不依赖变更集的第二意见
+### `full-tree.mjs`：全树复杂度，问 xp-gate 而不是自己量
 
-**先读这一条**：这个技能长期写着「Gate 3 看不见 `.mjs`」。**这条已不成立**——上游
-`xp-gate#732`（"Gates 3, 4, 9 and 10 skip .mjs/.cjs/.mts/.cts files entirely"）在
-0.41.108 修复，2026-12-09 在本机复核过。**如果读到的是旧副本，先对照 `VERSION` 再下结论。**
+**先读这一条**：这个技能长期写着「Gate 3 看不见 `.mjs`」，并据此养了一个自己的复杂度检查
+`hp-gate.mjs`。**那条已不成立，那份检查已删除（2026-12-17）。**
 
-下面是历史沿革，只在解释「为什么 `hp-gate.mjs` 还留着」时有用。0.41.91 及更早，
-xp-gate 的两个正则（`gates/common.ts`）是：
+上游 `xp-gate#732`（"Gates 3, 4, 9 and 10 skip .mjs/.cjs/.mts/.cts files entirely"）在
+0.41.108 修复，2026-12-09 在本机复核过。0.41.91 及更早的 `LIZARD_EXTENSIONS` 是
+`/\.(ts|tsx|js|jsx|py|go|java|swift|cpp|c|hpp|h|m|mm|kt|cs)$/`——**没有 `mjs`/`cjs`**，
+于是同一段 CCN 8 的代码叫 `src/a.js` 会被 Gate 3 真的量出来并拦下，改名 `src/a.mjs`
+就变成 `⏭️ SKIPPED – Complexity (no source files to check)`，一个函数都没量。
+0.41.108 起正则以 `mjs|cjs|mts|cts` 打头；**2026-12-09 实测**：CCN 8 写进 `src/ax.mjs`
+的提交被拦，改名 `.js` 同样被拦，对照组（无害改动）干净通过。
 
-```ts
-const LIZARD_EXTENSIONS  = /\.(ts|tsx|js|jsx|py|go|java|swift|cpp|c|hpp|h|m|mm|kt|cs)$/;
-const SEMGREP_EXTENSIONS = /* 同上形状 */
-```
-
-**两个都没有 `mjs`/`cjs`**（当时的上游缺陷，即 #732，2026-11-23 已 closed）。实测对照：同一段
-代码，叫 `src/a.js` 时 Gate 3 会真的用 lizard 量出 CCN 8 并拦下提交；改名成 `src/a.mjs`
-后同一棵树直接 `⏭️ SKIPPED – Complexity (no source files to check)`——没有任何函数被量过。
-本项目是纯 ESM，所以在 Gate 3 眼里整棵树不存在。
-
-0.41.108 的正则已改成 `mjs|cjs|mts|cts` 打头，部署的钩子 `lib/file-classifier.sh` 里
-`XP_GATE_JS_TS_EXTS='mjs|cjs|mts|cts|js|jsx|ts|tsx'` 与之同步。**2026-12-09 实测**：
-CCN 8 写进 `src/ax.mjs` 的提交被拦，同文件改名 `.js` 同样被拦（两个都是 Gate 3 报的
-`!!!! Warnings (cyclomatic_complexity > 5 …)`），对照组（无害 `.js` 改动）Gate 3 干净通过。
-
-`hp-gate.mjs` 用同一个阈值（CCN > 5，与 `gates/gate-3.ts` 的 `CCN_THRESHOLD` 一致）
-对 `.mjs`/`.cjs` 跑 lizard，并额外 `node --check` 每个文件；它现在是**第二意见**，
-不再是唯一一道。它**仍有保留理由**，与 #732 是否修复无关：它扫的是**全量**，
-不看变更集，所以能发现「这一行是别人早就提交进去的、从来没被量过」的存量超标——
-Gate 3 按变更集抽查，碰不到这种。Gate 1 是否覆盖 `.mjs` 未单独核实，因此
-`node --check` 那一步也保留（单文件 30 ms 级，代价可以忽略）：
+**同一把尺子量两遍只是重复。** 所以删掉 `hp-gate.mjs`、`lib/ccn.mjs` 与
+`tests/ccn.test.mjs`，全树扫描改成跑 xp-gate 自己的 Gate 3：
 
 ```bash
-node scripts/hp-gate.mjs           # 生产脚本 + 测试一起量
-node scripts/hp-gate.mjs --ccn 8   # 换阈值
-node scripts/hp-gate.mjs --json    # 给 audit 用
+node scripts/full-tree.mjs           # xp-gate check --all，只判其中 Gate 3 那一段
+node scripts/full-tree.mjs --json    # 给 audit 第 3 层与 CI 用
 ```
 
-**补偿不会自己退休，所以有测试盯着上游。** `scripts/lib/regressions.mjs` 把「还在补偿的
-上游缺陷」列成表，每行带一个 `lister`：它读**活装的** `gates/common.ts`，回答「这个洞还在吗」。
-`tests/regressions.test.mjs` 在上游修好后变红，提醒删掉本节和 `hp-gate`——2026-12-09 之前
-这段文字一直说门禁看不见 `.mjs`，而实际 0.41.108 早就修了，是测试把这个陈旧结论挖出来的。
+**判据不是退出码，是「有没有真的量」。** `check --all` 是 report-only，恒退出 0；而 Gate 3
+找不到可量文件时打印的是 `SKIPPED`，读起来和通过一模一样。所以：
 
-**「扫到 0 个函数」按扫描失败处理，不是按干净处理。** 这是踩过的坑：第一版漏了 `--csv`，
-lizard 什么都不输出，脚本对一棵含 CCN 22 函数的树报了 PASS；第二版加了 `--csv` 但读错列
-（读第 0 列 NLOC 而不是第 1 列 CCN），又是 0 行、又报干净。现在源码非空而 `ccn.length === 0`
-直接判 `scanBroken` 硬失败。
+- `PASSED` / `BLOCKED` → `measured: true`（lizard 跑过非空文件集），再看有没有超标；
+- `SKIPPED`、报告里没有 Gate 3、进程超时或起不来 → `measured: false` → **判失败**；
+- 段落在下一个 `━━━ Gate N` 或 `[xp-gate check` 统计行处截断——统计行写着 `10 passed`，
+  让它进段落就是让统计替门禁作答；标题被 ANSI 上色也照样截断。
 
-### 字段序：`columns[0]` 是行数，`columns[1]` 才是 CCN
+**为什么是 `check --all` 而不是单跑一个门禁。** Gate 3 看哪些文件由 `GATE_SCOPE` 决定，
+CLI 只有 `--all` 会把它设成 `all`：`xp-gate check --gates 3` 是 diff scope（干净树上为空），
+`xp-gate gate-3 --all` 会把 `--all` 当成路径解析。没有「单门禁 + 全树」的开关，只能读整份
+报告里 Gate 3 那一段，代价是其余门禁的运行时间——这是「让拥有答案的工具来回答」的价钱。
+实测（2026-12-17，load 0.7–1.2，三次采样）：`full-tree` 16–26 s，`audit --gates` 25–28 s；
+删掉前 `hp-gate` 只要 4.5 s，因为它只跑一把尺子、且只跑一个扩展名列表。
 
-lizard CSV 的字段序是 `nloc, cyclomatic_complexity, token_count, param, length, …`，
-直接读 lizard 1.26.1 的 `lizard_ext/csvoutput.py` 确认（它按字面顺序写这三个字段）。
-所以 `columns[0]` 是「行数」，`columns[1]` 才是 CCN。本项目第一版 hp-gate 读的是
-`columns[0]`，把行数当复杂度，于是 0 条违规、报干净——这是同一个功能第二次假通过
-（第一次是漏 `--csv`）。
+**「扫到 0 个」按失败处理**，这条规则换过两次载体、从没变过：`hp-gate` 第一版漏了 `--csv`
+（lizard 什么都不输出），第二版读错列（`columns[0]` 是行数、`columns[1]` 才是 CCN），
+两次都 0 条违规、报「全部达标」，而树里有一个 CCN 22 的函数。现在这个位置是 `measured`。
+lizard CSV 的列序归 xp-gate 管，本仓库不再解析它的输出。
 
-token 数（`columns[2]`）同样不能替代 CCN，实测行可以说明这个陷阱：
+**补偿不会自己退休，所以有测试盯着上游。** `scripts/lib/regressions.mjs` 把「上游可能再犯的
+缺陷」列成表，每行带一个 `lister`：它读**活装的** `gates/common.ts`，回答「这个洞还在吗」。
+`tests/regressions.test.mjs` 今天是绿的（洞已关），**上游若再把 `mjs` 从正则里拿掉它就变红**，
+并且失败信息会点名此刻真正兜底的两处（`full-tree.mjs` 与灰盒的 Gate 3 用例）。
+2026-12-09 之前本节一直说门禁看不见 `.mjs`，而 0.41.108 早就修了——是这个读活装文件的测试
+把陈旧结论挖出来的。
 
-```
-function simple(n){ const a=n+1; ...; return d; }   -> 7,1,54,...    CCN 1，token 54
-function branchy(n){ if.. if.. return -1 }          -> 5,3,25,...    CCN 3，token 25
-```
-
-分支最多的函数 token 反而最少。任何拿 token 数跟复杂度阈值比的检查，排序都是反的。
-
-`tests/ccn.test.mjs` 对三个数值列各钉了一条测试，这样这个错法不会再悄悄回来。
+**上游若再退回，三处都不会静默放过**：`tests/regressions.test.mjs` 读正则直接变红；
+灰盒第 2 层的 Gate 3 用例种的是 **`.mjs`** 缺陷（种 `.js` 证明不了 ESM 被看见）；
+`full-tree.mjs` 会因为 `SKIPPED` 而失败。
 
 ### 改完跑什么：`npm run check`（不要凭感觉全量跑）
 
@@ -355,11 +341,15 @@ npm run check -- --base origin/main
 |---|---|---|
 | 只改 `*.md` | 什么都不跑 | 0 |
 | 只改 `tests/` | **只跑改动的测试文件** | 0.16 s / 文件 |
-| 改 `scripts/lib/*.mjs` | 全量测试 + `hp-gate` | ~7 s + 4.5 s |
-| 改 `scripts/*.mjs`（入口） | 再加 `audit --gates` 灰盒 | +5 s |
+| 改 `scripts/lib/*.mjs` | 全量测试 + `full-tree` | 14–22 s + 16–26 s |
+| 改 `scripts/*.mjs`（入口） | 再加 `audit --gates`（其第 3 层就是全树） | +25–28 s |
 | 发版前 | 再加 `mutation` | +145 s |
 
-**重的是 `mutation` 与灰盒 `audit`，不是单元测试。** 分级砍的是前者。
+代价是 2026-12-17 在 load 0.7–1.2 下采样；`hp-gate` 还在时同一档只要 4.5 s。
+`entry` 档不再单独跑 `full-tree`——`audit --gates` 的第 3 层就是它，同一份答案跑两遍
+不是更多验证。
+
+**重的是 `mutation`、`audit --gates` 与 `full-tree`，不是单元测试。** 分级砍的是前者。
 混改动取**最严**的一档：不能让一个文档改动把同一次提交里的库改动藏起来。
 
 **`mutation` 被 Ctrl-C 会留下被注入缺陷的源码。** 实测发生过：`backups.mjs` 的

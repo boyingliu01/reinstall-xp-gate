@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import {
   HOME, packageDir, xpJson, gitConfig, XP_GATE_SLOW_OP_TIMEOUT_MS,
 } from './lib/proc.mjs';
@@ -13,22 +12,13 @@ import { gateToolsVerdict } from './lib/gate-tool-verdict.mjs';
 import { npmLatestOfficialDetail, npmLatestDetail } from './lib/probes.mjs';
 import { pluginVerdict as decidePlugin } from './lib/pluginverdict.mjs';
 import { readRuntimeState, isHmrEnabled, pluginLoadVerdict, loadStatus } from './lib/pluginload.mjs';
-import { readJson, isDir, isFile } from './lib/util.mjs';
+import { readJson, isDir, isFile, listFiles } from './lib/util.mjs';
+import { readGatePattern } from './lib/regressions.mjs';
 import { delphiSeats, seatModel, distinctModels } from './lib/delphi.mjs';
 import { section, table, note } from './lib/report.mjs';
 import { enableLatestCache, disableLatestCache } from './lib/latest-cache.mjs';
 
 const skillRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-
-/** `hp-gate` scans the whole tree with lizard: tens of seconds, not a probe. */
-const HP_GATE_TIMEOUT_MS = 300000;
-
-/**
- * `hp-gate --json` grew from 162 KB to 500 KB (every function's row, plus the
- * `allFunctions` copy). `spawnSync`'s default buffer is 1 MB, i.e. one more
- * doubling away from the pipe truncation that was already measured once here.
- */
-const HP_GATE_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
@@ -409,32 +399,31 @@ if (quick) {
   // binary rows back in (#14); leaving it out is what let a stale hadolint
   // report PASS, and the verdict itself now lives in `lib/gate-tool-verdict.mjs`.
   const rows = await toolReport({ checkBinaries: true });
-  const [rowName, status, detail] = gateToolsVerdict(rows, quick ? null : await coveredGateFiles());
+  const [rowName, status, detail] = gateToolsVerdict(rows, quick ? null : coveredGateFiles());
   add(rowName, status, detail);
 }
 
 /**
- * Did the complexity check actually get a chance to see this repository?
+ * Did the complexity gate have anything to see in this repository?
  *
- * MEASURED 2026-12-11: after reversing the upgrade regression, the new module
- * `lib/tool-upgrade.mjs` reached CCN 9. `verify --quick` said `gate tools PASS`
- * and `gate 3 COMPLEXITY` was `SKIP (no changed .ts/.js files)`, because xp-gate
- * gate-3 filters by extension and this repository is ESM (`.mjs`) -- the
- * extension blind spot `hp-gate.mjs` exists for. `hp-gate` would have blocked it,
- * but nothing in `verify` said so, and `reinstall --apply` ends with `verify`.
+ * MEASURED 2026-12-11: `verify --quick` said PASS while Gate 3 said
+ * `SKIP (no changed .ts/.js files)` and `lib/tool-upgrade.mjs` had reached CCN
+ * 9. A toolchain row that reads "all current" next to a gate that measured
+ * nothing is read as "the machine is verified", so the row fails closed instead.
  *
- * The answer is the count, not an opinion: `hp-gate --json` reports how many
- * source files it measured. Zero means the safety net saw nothing -- the
- * "scanned 0 files and called it clean" shape this project keeps finding.
+ * The count comes from xp-gate's OWN extension list, read out of the installed
+ * `gates/common.ts` (`lib/regressions.mjs`), not from a list this skill
+ * maintains -- that is what makes it able to notice a regression: if upstream
+ * drops `mjs` again, this count falls to 0 and the row warns, where the deleted
+ * `hp-gate.mjs` would still have counted 83 files from its own regex.
+ *
+ * Zero (or an unreadable list) means "nothing to measure", which is the fact
+ * this row has to report; it is not the same as "measured and clean".
  */
-async function coveredGateFiles() {
-  const r = spawnSync(process.execPath, [path.join(skillRoot, 'scripts', 'hp-gate.mjs'), '--json', '--files-only'],
-    { encoding: 'utf8', timeout: HP_GATE_TIMEOUT_MS, maxBuffer: HP_GATE_MAX_BUFFER_BYTES });
-  try {
-    return JSON.parse(String(r.stdout || '')).files || 0;
-  } catch {
-    return 0;
-  }
+function coveredGateFiles() {
+  const { gatePattern } = readGatePattern();
+  if (!gatePattern) return 0;
+  return listFiles(skillRoot).filter((rel) => gatePattern.test(rel)).length;
 }
 
 const uninstallBackup = path.join(cfgDir, '.uninstall-backup');

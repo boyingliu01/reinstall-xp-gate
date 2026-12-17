@@ -12,15 +12,15 @@
  *      (delegated to verify.mjs, unchanged)
  *   2. Gray box -- do the gates actually reject a planted defect
  *      (lib/gatecheck.mjs; this is the part verify.mjs never had)
- *   3. Blind spots -- sources xp-gate's own extension lists cannot see
- *      (hp-gate.mjs; xp-gate#732)
+ *   3. Whole tree -- does xp-gate's own complexity gate measure this repository
+ *      and find nothing over threshold (lib/gate3-full-tree.mjs; `check --all`)
  *
  * Exit 1 if any layer fails, so it is usable as CI.
  *
  * Usage:
  *   node scripts/audit.mjs             # all three layers
  *   node scripts/audit.mjs --static    # parity only, no gate execution
- *   node scripts/audit.mjs --gates     # gray box + blind spots only
+ *   node scripts/audit.mjs --gates     # gray box + whole-tree complexity
  *   node scripts/audit.mjs --json
  */
 import { spawnSync } from 'node:child_process';
@@ -28,6 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { auditGates } from './lib/gatecheck.mjs';
+import { wholeTreeReport } from './lib/gate3-full-tree.mjs';
 import { item, section, table, MARK } from './lib/report.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,8 +39,8 @@ if (has('--help') || has('-h')) {
   console.log(`Usage: node scripts/audit.mjs [--static] [--gates] [--json]
 
   --static   Only check on-disk parity (skills, plugins, hooks)
-  --gates    Only check that gates block planted defects, and that the
-             .mjs blind spot xp-gate#732 leaves open is still covered
+  --gates    Only check that gates block planted defects, and that xp-gate's
+             own complexity gate really measures this whole repository
   --json     Machine-readable output
 
 Exit code 1 if any check fails.`);
@@ -49,7 +50,7 @@ Exit code 1 if any check fails.`);
 const wantStatic = !has('--gates');
 const wantGates = !has('--static');
 
-/** One script run, JSON out. Shared by the parity and blind-spot layers. */
+/** One script run, JSON out. Used by the parity layer. */
 function runScriptJson(script, args) {
   const r = spawnSync(process.execPath, [path.join(here, script), ...args], {
     encoding: 'utf8',
@@ -109,62 +110,30 @@ function verdictLabel(c) {
   return c.ok ? 'ok' : 'FAILED';
 }
 
-/** The five worst violations, formatted for a one-line report. */
-function topViolations(violations) {
-  return violations
-    .slice()
-    .sort((a, b) => b.ccn - a.ccn)
-    .slice(0, 5)
-    .map((v) => `${v.name}@${v.ccn} (${v.file})`);
-}
-
 /**
- * Is a blind-spot report clean? Three independent ways to be dirty, kept as one
- * named predicate so the report and the exit code cannot disagree.
+ * Layer 3: xp-gate's own complexity gate, run over the whole tree.
+ *
+ * The section is printed with the verdict because this layer answers a question
+ * about a subprocess three steps removed -- "did the gate really look at this
+ * repository?" -- and a reader who only sees "PASS" has to take that on trust.
+ *
+ * `measured` is kept separate from `ok` in the report: a Gate 3 that printed
+ * `SKIPPED` is neither a pass nor a violation, and folding it into either is how
+ * a tree nobody scanned gets certified.
  */
-function blindSpotOk(raw) {
-  return !raw.scanBroken && (raw.violations || []).length === 0 && (raw.syntax || []).length === 0;
+function printComplexity(complexity) {
+  section('Layer 3 — whole-tree complexity (xp-gate Gate 3, GATE_SCOPE=all)');
+  console.log(complexity.section ? indent(complexity.section) : '  （xp-gate 的报告里没有 Gate 3 的输出）');
+  console.log('');
+  item(complexity.ok ? MARK.PASS : MARK.FAIL, complexity.detail);
 }
 
-/** Project hp-gate's full JSON down to the numbers the audit prints. */
-function summarizeHp(raw) {
-  if (raw.error) return { error: raw.error };
-  const violations = raw.violations || [];
-  return {
-    files: raw.files || 0,
-    threshold: raw.threshold,
-    functionCount: list(raw.allFunctions).length,
-    violationCount: violations.length,
-    syntaxErrorCount: list(raw.syntax).length,
-    scanBroken: Boolean(raw.scanBroken),
-    topViolations: topViolations(violations),
-    ok: blindSpotOk(raw),
-  };
+/** Two spaces per line, so the gate's own output sits under the layer heading. */
+function indent(text) {
+  return String(text).split('\n').map((line) => `  ${line}`).join('\n');
 }
 
-/** hp-gate always emits these arrays, but a partial report must not throw. */
-function list(value) {
-  return Array.isArray(value) ? value : [];
-}
-
-function printBlindSpot(hp) {
-  section("Layer 3 — sources xp-gate's own extension list cannot see");
-  if (hp.error) {
-    item(MARK.WARN, `hp-gate could not run: ${hp.error}`);
-    return;
-  }
-  item(MARK.INFO, `${hp.files} .mjs/.cjs file(s), ${hp.functionCount} function(s) analysed by lizard`);
-  if (hp.scanBroken) {
-    item(MARK.FAIL, 'lizard returned no functions for a non-empty source set -- the scan is broken, not the code');
-  } else if (hp.violationCount) {
-    item(MARK.FAIL, `${hp.violationCount} function(s) above CCN ${hp.threshold}: ${hp.topViolations.join(', ')}`);
-  } else {
-    item(MARK.PASS, `every function within CCN ${hp.threshold}`);
-  }
-  if (hp.syntaxErrorCount) item(MARK.FAIL, `${hp.syntaxErrorCount} unparseable file(s)`);
-}
-
-const result = { ok: true, static: null, gates: null, blindSpot: null };
+const result = { ok: true, static: null, gates: null, complexity: null };
 
 if (wantStatic) {
   result.static = runStatic();
@@ -175,20 +144,19 @@ if (wantGates) {
   result.gates = await auditGates();
   if (!result.gates.summary.pass) result.ok = false;
 
-  result.blindSpot = summarizeHp(runScriptJson('hp-gate.mjs', ['--json']));
-  if (!result.blindSpot.ok) result.ok = false;
+  result.complexity = wholeTreeReport();
+  if (!result.complexity.ok) result.ok = false;
 }
 
 // `process.exit()` does not wait for a pipe to drain. MEASURED 2026-12-10:
-// the `--json` document is large enough that a reader used to receive it cut
-// mid-key, and `audit` then reported its own layer as unparseable. See
-// hp-gate.mjs for the full measurement.
+// the `--json` document was large enough that a reader used to receive it cut
+// mid-key, and `audit` then reported its own layer as unparseable.
 if (has('--json')) {
   console.log(JSON.stringify(result, null, 2));
 } else {
   if (result.static) printStatic(result.static);
   if (result.gates) printGates(result.gates);
-  if (result.blindSpot) printBlindSpot(result.blindSpot);
+  if (result.complexity) printComplexity(result.complexity);
 
   console.log('');
   item(result.ok ? MARK.PASS : MARK.FAIL, result.ok ? 'audit passed' : 'audit FAILED');

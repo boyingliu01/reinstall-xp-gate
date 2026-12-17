@@ -1,6 +1,6 @@
 {
   "name": "reinstall-xp-gate",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "Agent skill: clean cross-agent reinstall of xp-gate with real verification of skills, plugins and hooks.",
   "type": "module",
@@ -17,7 +17,7 @@
     "reinstall": "node scripts/reinstall.mjs",
     "verify": "node scripts/verify.mjs",
     "audit": "node scripts/audit.mjs",
-    "hp-gate": "node scripts/hp-gate.mjs",
+    "full-tree": "node scripts/full-tree.mjs",
     "mutation": "node scripts/mutation.mjs",
     "check": "node scripts/check.mjs"
   },

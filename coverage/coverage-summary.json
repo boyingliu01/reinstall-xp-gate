@@ -1,35 +1,35 @@
 {
   "total": {
     "lines": {
-      "pct": 91.61
+      "pct": 92.57
     },
     "branches": {
-      "pct": 87.88
+      "pct": 88.7
     },
     "functions": {
-      "pct": 88.55
+      "pct": 89.36
     },
     "statements": {
-      "pct": 91.61
+      "pct": 92.57
     }
   },
   "check.mjs": {
     "lines": {
-      "pct": 62.61
+      "pct": 69.4
     },
     "branches": {
-      "pct": 89.29
+      "pct": 91.89
     },
     "functions": {
-      "pct": 62.5
+      "pct": 70.37
     },
     "statements": {
-      "pct": 62.61
+      "pct": 69.4
     }
   },
   "coverage.mjs": {
     "lines": {
-      "pct": 57.22
+      "pct": 56.91
     },
     "branches": {
       "pct": 83.33
@@ -38,21 +38,7 @@
       "pct": 50
     },
     "statements": {
-      "pct": 57.22
-    }
-  },
-  "hp-gate.mjs": {
-    "lines": {
-      "pct": 82.52
-    },
-    "branches": {
-      "pct": 43.48
-    },
-    "functions": {
-      "pct": 80
-    },
-    "statements": {
-      "pct": 82.52
+      "pct": 56.91
     }
   },
   "agent-paths.mjs": {
@@ -111,12 +97,12 @@
       "pct": 93.13
     }
   },
-  "ccn.mjs": {
+  "cross-egress.mjs": {
     "lines": {
       "pct": 100
     },
     "branches": {
-      "pct": 96.43
+      "pct": 76.19
     },
     "functions": {
       "pct": 100
@@ -153,9 +139,37 @@
       "pct": 98.58
     }
   },
+  "gate-tool-verdict.mjs": {
+    "lines": {
+      "pct": 100
+    },
+    "branches": {
+      "pct": 88.89
+    },
+    "functions": {
+      "pct": 100
+    },
+    "statements": {
+      "pct": 100
+    }
+  },
+  "gate3-full-tree.mjs": {
+    "lines": {
+      "pct": 99.12
+    },
+    "branches": {
+      "pct": 92.68
+    },
+    "functions": {
+      "pct": 100
+    },
+    "statements": {
+      "pct": 99.12
+    }
+  },
   "gatecheck.mjs": {
     "lines": {
-      "pct": 94.22
+      "pct": 93.92
     },
     "branches": {
       "pct": 78.79
@@ -164,21 +178,21 @@
       "pct": 85.71
     },
     "statements": {
-      "pct": 94.22
+      "pct": 93.92
     }
   },
   "github.mjs": {
     "lines": {
-      "pct": 90.91
+      "pct": 92.08
     },
     "branches": {
-      "pct": 90
+      "pct": 90.8
     },
     "functions": {
-      "pct": 82.35
+      "pct": 89.74
     },
     "statements": {
-      "pct": 90.91
+      "pct": 92.08
     }
   },
   "interpreter.mjs": {
@@ -239,7 +253,7 @@
   },
   "npm-probe.mjs": {
     "lines": {
-      "pct": 97.42
+      "pct": 97.48
     },
     "branches": {
       "pct": 92.73
@@ -248,7 +262,7 @@
       "pct": 92.31
     },
     "statements": {
-      "pct": 97.42
+      "pct": 97.48
     }
   },
   "platform.mjs": {
@@ -295,16 +309,16 @@
   },
   "probes.mjs": {
     "lines": {
-      "pct": 97.44
+      "pct": 97.86
     },
     "branches": {
-      "pct": 85.29
+      "pct": 86.49
     },
     "functions": {
-      "pct": 100
+      "pct": 92.86
     },
     "statements": {
-      "pct": 97.44
+      "pct": 97.86
     }
   },
   "proc.mjs": {
@@ -337,7 +351,7 @@
   },
   "regressions.mjs": {
     "lines": {
-      "pct": 97.7
+      "pct": 97.94
     },
     "branches": {
       "pct": 88.24
@@ -346,7 +360,7 @@
       "pct": 100
     },
     "statements": {
-      "pct": 97.7
+      "pct": 97.94
     }
   },
   "report.mjs": {
@@ -365,16 +379,16 @@
   },
   "residue.mjs": {
     "lines": {
-      "pct": 97.51
+      "pct": 97.19
     },
     "branches": {
-      "pct": 96
+      "pct": 94.83
     },
     "functions": {
       "pct": 100
     },
     "statements": {
-      "pct": 97.51
+      "pct": 97.19
     }
   },
   "run-paths.mjs": {
@@ -475,18 +489,32 @@
       "pct": 100
     }
   },
-  "tools.mjs": {
+  "tool-upgrade.mjs": {
     "lines": {
-      "pct": 98.1
+      "pct": 99.13
     },
     "branches": {
-      "pct": 91.55
+      "pct": 81.58
     },
     "functions": {
-      "pct": 91.67
+      "pct": 94.59
     },
     "statements": {
-      "pct": 98.1
+      "pct": 99.13
+    }
+  },
+  "tools.mjs": {
+    "lines": {
+      "pct": 97.05
+    },
+    "branches": {
+      "pct": 89.61
+    },
+    "functions": {
+      "pct": 85.71
+    },
+    "statements": {
+      "pct": 97.05
     }
   },
   "util.mjs": {
@@ -547,16 +575,16 @@
   },
   "reinstall.mjs": {
     "lines": {
-      "pct": 55.5
+      "pct": 56.31
     },
     "branches": {
-      "pct": 37.68
+      "pct": 46.97
     },
     "functions": {
-      "pct": 66.67
+      "pct": 61.29
     },
     "statements": {
-      "pct": 55.5
+      "pct": 56.31
     }
   },
   "fixtures.mjs": {

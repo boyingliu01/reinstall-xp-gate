@@ -13,7 +13,7 @@ const REAL = [
   '\u2139 file             | line % | branch % | funcs % | uncovered lines',
   '\u2139 scripts          |        |          |         |',
   '\u2139   lib            |        |          |         |',
-  '\u2139    ccn.mjs        | 100.00 |    96.30 |  100.00 |',
+  '\u2139    skills.mjs        | 100.00 |    96.30 |  100.00 |',
   '\u2139    tools.mjs      |  43.33 |   100.00 |   15.79 | 35-38 40-42',
   '\u2139 all files        |  88.29 |    93.14 |   81.47 |',
 ];
@@ -22,7 +22,7 @@ test('reportLines keeps only per-file rows', () => {
   // Directory headers (`lib |` with no number) and the summary separator must not
   // become rows: they would contribute a phantom 0% file.
   const rows = reportLines(REAL.join('\n')).map(fileRow).filter(Boolean);
-  assert.deepEqual(rows.map((r) => r.file), ['ccn.mjs', 'tools.mjs']);
+  assert.deepEqual(rows.map((r) => r.file), ['skills.mjs', 'tools.mjs']);
 });
 
 test('reportLines tolerates empty and malformed input', () => {
@@ -39,8 +39,8 @@ test('fileRow reads the three percentages in order', () => {
 test('fileRow rejects a row whose percentage is not a number', () => {
   // A column shift or a truncated line must be dropped, not read as 0%.
   assert.equal(fileRow('lib | | | |'), null);
-  assert.equal(fileRow('ccn.mjs | n/a | n/a | n/a'), null);
-  assert.equal(fileRow('ccn.mjs'), null);
+  assert.equal(fileRow('skills.mjs | n/a | n/a | n/a'), null);
+  assert.equal(fileRow('skills.mjs'), null);
 });
 
 test('istanbulEntry emits the pct shape the gate reads', () => {
@@ -58,7 +58,7 @@ test('stripDecoration handles both node report shapes', () => {
   // differently. Stripping only the emoji left "#   tools.mjs" as a file name on
   // CI: the row parsed and nothing failed, but the "worst file" line named a
   // file that does not exist. Both shapes are pinned so that cannot regress.
-  assert.equal(stripDecoration('ℹ    ccn.mjs   | 100.00 |'), 'ccn.mjs   | 100.00 |');
+  assert.equal(stripDecoration('ℹ    skills.mjs   | 100.00 |'), 'skills.mjs   | 100.00 |');
   assert.equal(stripDecoration('ℹ #   tools.mjs  | 43.33 |'), 'tools.mjs  | 43.33 |');
   assert.equal(stripDecoration('ℹ ├─ util.mjs | 9 |'), 'util.mjs | 9 |');
 });

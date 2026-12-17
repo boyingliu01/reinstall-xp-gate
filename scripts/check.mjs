@@ -18,8 +18,19 @@
  *   audit --gates (gray box)        ~5 s
  *   mutation                        145 s
  *
- * The expensive parts are `mutation` (does the suite catch an injected defect)
- * and the gray-box `audit --gates`; a full unit-test run is NOT the expensive
+ * Re-measured 2026-12-17, after `hp-gate.mjs` was deleted and its job moved to
+ * xp-gate's own Gate 3 (`scripts/full-tree.mjs`), load 0.7-1.2, three samples:
+ *
+ *   full suite (`node --test`)     14-22 s
+ *   full-tree                      16-26 s
+ *   audit --gates (gray box + layer 3)  25-28 s
+ *
+ * The scan got slower because it now runs the real gate -- and therefore its
+ * whole report -- instead of a second lizard runner over one extension list.
+ * That is the trade this repository accepted when it removed the duplicate.
+ *
+ * The expensive parts are `mutation` (does the suite catch an injected defect),
+ * `audit --gates` and `full-tree`; a full unit-test run is NOT the expensive
  * part. So the tiers are cut where the cost actually jumps.
  *
  * WHAT IT IS NOT
@@ -69,12 +80,12 @@ const TIERS = [
   },
   {
     id: 'lib',
-    why: '改脚本库：全量测试 + hp-gate',
+    why: '改脚本库：全量测试 + 全树复杂度（xp-gate Gate 3）',
     match: (files) => files.some((f) => f.startsWith('scripts/lib/')) && !files.some(isEntryScript),
   },
   {
     id: 'entry',
-    why: '改入口脚本：全量测试 + hp-gate + 灰盒 audit',
+    why: '改入口脚本：全量测试 + 灰盒 audit（其第 3 层就是全树复杂度）',
     match: (files) => files.some(isEntryScript),
   },
   {
@@ -160,11 +171,14 @@ function changedFiles() {
 const TIER_CHECKS = {
   none: { tests: false, extra: [] },
   tests: { tests: true, extra: [] },
-  lib: { tests: true, extra: [['script', 'scripts/hp-gate.mjs']] },
-  entry: { tests: true, extra: [['script', 'scripts/hp-gate.mjs'], ['script', 'scripts/audit.mjs', '--gates']] },
+  lib: { tests: true, extra: [['script', 'scripts/full-tree.mjs']] },
+  // `audit --gates` runs the gray box AND layer 3, which is the whole-tree
+  // complexity scan -- so `entry`/`full` get it from there rather than running
+  // `full-tree.mjs` a second time for the same answer.
+  entry: { tests: true, extra: [['script', 'scripts/audit.mjs', '--gates']] },
   full: {
     tests: true,
-    extra: [['script', 'scripts/hp-gate.mjs'], ['script', 'scripts/audit.mjs', '--gates'], ['script', 'scripts/mutation.mjs']],
+    extra: [['script', 'scripts/audit.mjs', '--gates'], ['script', 'scripts/mutation.mjs']],
   },
 };
 

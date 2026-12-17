@@ -151,8 +151,9 @@ function report({ summary, worst, count }) {
 /** Zero rows is a broken measurement, not full coverage; report and stop. */
 function rejectEmpty(collection) {
   if (collection.rows.length) return false;
-  // The whole lesson of scripts/hp-gate.mjs: an empty parse read as a clean
-  // pass and reported a tree with a CCN-22 function as compliant.
+  // An empty parse must never read as a clean one. This repository has been
+  // caught twice by exactly that shape: a complexity scan that returned no rows
+  // reported a tree containing a CCN-22 function as compliant.
   console.error('coverage: node produced no per-file rows -- cannot report a percentage');
   console.error(collection.out.split(/\r?\n/).slice(-15).join('\n'));
   // exitCode, not exit(): the stderr report must reach the reader first.
@@ -177,7 +178,7 @@ function main() {
 
   // The test run itself failing must fail this step too; the coverage gate is not
   // a substitute for the suite.
-  // See hp-gate.mjs: exit() can truncate a piped --json document.
+  // See tests/exit-truncation.test.mjs: exit() can truncate a piped --json document.
   process.exitCode = exitCode !== 0 || summary.total.lines.pct < LINE_FLOOR ? 1 : 0;
 }
 

@@ -54,7 +54,7 @@ node scripts/verify.mjs                # 验收，FAIL 时退出码 1
 ## 审计：门禁到底还拦不拦
 
 ```bash
-node scripts/audit.mjs            # 三层：磁盘一致性 + 门禁真实拦截 + 全量 .mjs 存量扫描
+node scripts/audit.mjs            # 三层：磁盘一致性 + 门禁真实拦截 + 全树复杂度
 node scripts/audit.mjs --gates    # 只跑灰盒拦截测试
 node scripts/audit.mjs --static   # 只查磁盘一致性（等同 verify --quick）
 ```
@@ -85,29 +85,37 @@ node scripts/audit.mjs --static   # 只查磁盘一致性（等同 verify --quic
 把它算成 FAILED 会让人以为门禁坏了，算成 PASS 是撒谎；`UNMEASURABLE` 才是它的真实身份。
 Gate 2 不阻塞构建，代价只是重复代码这条信号缺失。
 
-### 第三层：不依赖变更集的全量扫描
+### 第三层：全树复杂度（问 xp-gate，不再自己量）
 
-**历史沿革，不是现状。** 0.41.91 及更早时，上游 `gates/common.ts` 里 `LIZARD_EXTENSIONS`
-和 `SEMGREP_EXTENSIONS` 都是 `/\.(ts|tsx|js|jsx|...)$/`——**两个都没有 `mjs`/`cjs`**
-（上游 `xp-gate#732`）。当时实测：同一段 CCN 22 的代码，叫 `src/a.js` 时 Gate 3 输出
-「PASSED」，改名成 `src/a.mjs` 立刻变成「⏭️ SKIPPED – Complexity (no source files to check)」，
-一个函数都没量。
+**这一层原本是 `hp-gate.mjs`——本仓库自己跑一遍 lizard 的第二份实现**（自己的 CSV 解析、
+自己的扩展名列表）。它存在的理由是上游 `xp-gate#732`：0.41.91 及更早时
+`gates/common.ts` 的 `LIZARD_EXTENSIONS` 是 `/\.(ts|tsx|js|jsx|...)$/`，**没有 `mjs`/`cjs`**，
+于是同一段 CCN 22 的代码叫 `src/a.js` 会被拦、改名 `src/a.mjs` 就变成
+「⏭️ SKIPPED – Complexity (no source files to check)」，一个函数都没量。
 
-**#732 已在 xp-gate 0.41.108 修复**，当前安装的正则含 `mjs|cjs|mts|cts`，本机 2026-12-09
-复核过；`tests/regressions.test.mjs` 会读活装的 `gates/common.ts`，上游若再退回就变红。
-`hp-gate.mjs` 因此降级为**第二意见**，但仍有保留理由：它扫**全量**，不看变更集，
-能发现早先提交、从未被量过的存量超标。
+**#732 已在 xp-gate 0.41.108 修复**（正则含 `mjs|cjs|mts|cts`，本机 2026-12-09 复核）。
+同一把尺子量两遍只是重复，所以 2026-12-17 删掉了 `hp-gate.mjs` 与 `lib/ccn.mjs`，
+这一层改成直接问 xp-gate：
 
 ```bash
-node scripts/hp-gate.mjs           # 对 .mjs/.cjs 跑 lizard，阈值同 Gate 3（CCN > 5）
-node scripts/hp-gate.mjs --ccn 8   # 换阈值
-node scripts/hp-gate.mjs --json    # 供 audit 使用
+node scripts/full-tree.mjs           # xp-gate check --all，只判其中 Gate 3 那一段
+node scripts/full-tree.mjs --json    # 机器可读
 ```
 
-「扫到 0 个函数」按**扫描失败**处理，不按干净处理——这个脚本自己先后踩过两次：
-第一版漏 `--csv`（lizard 无输出），第二版读错列（读了 `columns[0]`＝行数而不是 `columns[1]`＝CCN）。
-两次都是 0 条违规、报「全部达标」，而树里有一个 CCN 22 的函数。现在源码非空而解析结果为 0
-直接判 `scanBroken` 硬失败。
+**判的不是退出码，而是「有没有真的量」。** `check --all` 恒退出 0（report-only），
+而 Gate 3 找不到可量文件时打印的是 `SKIPPED`——读起来和通过一模一样。所以：
+
+- `measured` = Gate 3 报了 `PASSED` 或 `BLOCKED`，两者都意味着 lizard 跑过非空文件集；
+- `SKIPPED`、报告里没有 Gate 3、进程没跑完 → `measured: false` → **判失败，不是通过**；
+- 段落在下一个 `━━━ Gate N` 或 `[xp-gate check` 统计行处截断，免得统计行里的
+  「10 passed」替 Gate 3 作答；标题被 ANSI 上色时也照样截断。
+
+**上游若再退回**，三处都不会静默放过：`tests/regressions.test.mjs` 读活装的
+`gates/common.ts` 直接变红；灰盒第 2 层的 Gate 3 用例种的是 **`.mjs`** 缺陷（种 `.js`
+证明不了 ESM 被看见）；`full-tree.mjs` 会因为 `SKIPPED` 而失败。
+
+**「扫到 0 个」按失败处理**——这条规则换过两次载体、从没变过：先是 `hp-gate` 的
+`scanBroken`（它自己漏 `--csv`、读错列各假通过一次），现在是 `measured`。
 
 ## 变异测试：测试真的会失败吗
 
@@ -136,14 +144,14 @@ node --test tests/*.test.mjs     # 或 npm test
 - **判等逻辑**——`hashTree` 顺序无关、`sameTree` 内容比较、`copyTree` 覆盖残留。
 - **版本比较**——`cmpVersion` 必须按数值比较（`1.10 > 1.9`，字符串比较会判反）。
 - **门禁输出解析**——`verdictOf` 必须把干净树读成通过、把注入缺陷读成拦截，两者缺一不可。
-- **复杂度解析**——`parseLizardCsv` 的 CCN 必须取自第 1 列而不是第 0 列（行数），
-  带逗号的函数签名不能被 `split(',')` 切错，CRLF 输出不能把行号读成 NaN。
+- **全树复杂度的判读**——`SKIPPED` 必须是「没量」而不是「通过」，统计行里的 `passed`
+  不能替 Gate 3 作答，被 ANSI 上色的下一个 gate 标题也必须能截断段落。
 - **审计自身记账**——`summarize` 必须把「对照组被拦」算成 unmeasurable 而不是 failure，
   且已知上游缺口既不洗白成通过、也不把审计永久判红。
 - **不触碰真实用户目录**——所有写操作走 `mkdtemp` 临时目录，`discoverSkillRoots()` 不做断言
   （它扫真实 HOME，断言会把本机 layout 固化进测试）。
 
-CI（`.github/workflows/test.yml`）在 Node 18/20/22 上跑测试、变异门禁和 `hp-gate`；
+CI（`.github/workflows/test.yml`）在 Node 22/24/26 上跑测试、变异门禁和 `full-tree`；
 灰盒门禁审计每周跑一次，因为它依赖**已安装的** xp-gate 版本——那个东西会在本仓库不变的情况下自己变。
 
 ## 安装到 agent

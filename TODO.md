@@ -229,7 +229,7 @@ which -a jscpd lizard checkov hadolint gitleaks semgrep jq   # 首条必须是 L
 xp-gate --version # 0.38.125
 
 # 全量检查
-npm test && npm run coverage && npm run hp-gate && npm run mutation
+npm test && npm run coverage && npm run full-tree && npm run mutation
 npx --no-install jscpd --min-lines 5 --min-tokens 50 tests/*.mjs scripts/lib/*.mjs
 xp-gate check . --all
 ```
@@ -241,8 +241,11 @@ xp-gate check . --all
   回到 `execvp pysemgrep` 报错。
 - `xp-gate check . --all` 里 Gate 0/1/5/9/11/12/12b/12c/13 无法从 CLI 调用
   （`git commit` 时才跑）。**别把「CLI 显示 skipped」当成「门禁通过了」。**
-- Gate 3 / Gate 10 的扩展名正则不含 `mjs`/`cjs`（上游缺陷），本项目纯 ESM，
-  所以 Gate 3 在 xp-gate 眼里整棵树不存在 —— 复杂度由 `npm run hp-gate` 独立兜底。
+- ~~Gate 3 / Gate 10 的扩展名正则不含 `mjs`/`cjs`~~ —— **已失效**：上游 `xp-gate#732`
+  在 0.41.108 修复，`LIZARD_EXTENSIONS` 现在以 `mjs|cjs|mts|cts` 打头（本机复核过）。
+  原先由 `npm run hp-gate` 独立兜底，那份重复实现已随修复删除；全树复杂度现在由
+  `npm run full-tree` 直接问 xp-gate 的 Gate 3（`GATE_SCOPE=all`），
+  上游若再退回，`tests/regressions.test.mjs` 会先变红。
 
 已知的项目约定：
 

@@ -17,6 +17,15 @@ import { packageDir } from './xp-cli.mjs';
  * `lister` returns true when UPSTREAM STILL HAS the defect. It takes ({ exts,
  * gatePattern }) so it can be driven by the extension list parsed out of the
  * live install and exercised by `tests/regressions.test.mjs`.
+ *
+ * WHAT COMPENSATES NOW: `hp-gate.mjs` was the original compensation -- a second
+ * lizard runner -- and it was deleted once #732 was fixed (the same measurement
+ * by the same tool is not a second opinion). Two things cover the hole instead,
+ * and both are xp-gate's own answer: `scripts/full-tree.mjs` runs Gate 3 over
+ * the whole tree and FAILS when it measures nothing, and the gray box in
+ * `lib/gatecheck.mjs` plants a `.mjs` violation and requires Gate 3 to block it.
+ * This table is the cheap, static early warning that either of them is about to
+ * be needed again.
  */
 
 /** The JavaScript extensions #732 omitted, and therefore the ones to re-check. */
@@ -26,7 +35,7 @@ export const REGRESSIONS = [
   {
     id: 'xp-gate#732',
     fixedIn: '0.41.108',
-    compensation: 'scripts/hp-gate.mjs',
+    compensation: 'scripts/full-tree.mjs + lib/gatecheck.mjs (Gate 3 case)',
     what: 'Gates 3/4/9/10 cannot see .mjs/.cjs/.mts/.cts, so they SKIP them while reporting a pass',
     lister: mjsLister,
   },
@@ -35,8 +44,9 @@ export const REGRESSIONS = [
 /**
  * True when none of the JavaScript ESM extensions is in `exts`.
  *
- * Reaching `true` is what makes `hp-gate.mjs` load-bearing; reaching `false` is
- * the signal to delete it, the mutation above, and the SKILL.md section.
+ * Reaching `true` means the hole is open again and the two compensations above
+ * are load-bearing; reaching `false` means upstream covers it. Either way the
+ * answer is read from the LIVE install, never from this file's prose.
  */
 function mjsLister({ exts, gatePattern }) {
   return !exts.some((ext) => gatePattern.test(`a.${ext}`));

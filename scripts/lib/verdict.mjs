@@ -19,12 +19,17 @@
 /** @returns {'blocked'|'detected'|'passed'|'skipped'|'unknown'} */
 export function verdictOf(output) {
   const text = String(output || '');
-  if (/⏭️|SKIPPED/i.test(text)) return 'skipped';
-  // FAILED must be a standalone token, not a substring. A path like
-  // ./failed-tests.js or a rule id containing "failed" would otherwise turn a
-  // clean run into a false alarm -- and a false alarm is how an audit stops
-  // being read at all.
-  if (/❌|BLOCKED|\bFAILED\b/.test(text)) return 'blocked';
+  // Every verdict marker must be a standalone token, not a substring: a path
+  // like ./failed-tests.js, or an identifier in a code excerpt, would otherwise
+  // read as a verdict. MEASURED 2026-12-17: Gate 3 embeds its whole lizard CSV
+  // in the messages when it blocks, and this repository's own `reinstall.mjs`
+  // defines `skippedLine` -- so a run that BLOCKED on a CCN-20 function was
+  // reported as `skipped` ("nothing was measured") instead of as the violation
+  // it was. Both fail closed, but one of them hides a real finding behind a
+  // claim that nobody looked. `FAILED` already had its boundaries; the other
+  // three did not, and `PASSED` was the fail-open one.
+  if (/⏭️|\bSKIPPED\b/i.test(text)) return 'skipped';
+  if (/❌|\bBLOCKED\b|\bFAILED\b/.test(text)) return 'blocked';
   return passedOrDetected(text);
 }
 
@@ -40,6 +45,6 @@ function passedOrDetected(text) {
   // "Found 1 clones." / "Clone found" -- the gate saw duplication but does not
   // fail the build for it (measured: exit 0 with and without clones).
   if (/Found \d+ clones?\.|Clone found/i.test(text)) return 'detected';
-  if (/✅|PASSED/i.test(text)) return 'passed';
+  if (/✅|\bPASSED\b/i.test(text)) return 'passed';
   return 'unknown';
 }

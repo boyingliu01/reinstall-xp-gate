@@ -4,6 +4,58 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-17
+
+### Removed
+
+- **`scripts/hp-gate.mjs`, `scripts/lib/ccn.mjs` and `tests/ccn.test.mjs` — the
+  duplicate complexity gate.** `hp-gate.mjs` ran lizard over this repository's
+  `.mjs`/`.cjs` at CCN 5 with its own CSV parser and its own extension list,
+  because xp-gate#732 made Gate 3 skip those files (measured: the same code as
+  `src/a.js` was checked, renamed `src/a.mjs` and it was skipped while reporting
+  a pass). Upstream fixed #732 in 0.41.108 — `LIZARD_EXTENSIONS` now begins
+  `mjs|cjs|mts|cts`, re-read from the live install for this change — so the same
+  tool at the same threshold over the same files was a second implementation, not
+  a second opinion. The CCN lessons it carried go with it: `scanBroken` becomes
+  `measured` (see below), and lizard's CSV column order is upstream's parser to
+  get right, not a rule this repository has to keep re-learning.
+
+### Changed
+
+- **Whole-tree complexity now runs xp-gate's own Gate 3.** New
+  `scripts/full-tree.mjs` (`npm run full-tree`) runs `xp-gate check --all` and
+  judges only Gate 3's section, sliced out by `lib/gate3-full-tree.mjs`. There is no
+  "one gate, whole tree" switch — `check --gates 3` is diff scope (empty on a
+  clean tree) and `gate-3 --all` parses `--all` as a path — so the whole report is
+  read and the rest is discarded. `check --all` is report-only and exits 0
+  whatever the gates said, and a Gate 3 with no gradable file prints `SKIPPED`,
+  which reads exactly like a pass: so the verdict comes from the transcript.
+  `PASSED`/`BLOCKED` are measurements; `SKIPPED`, a missing Gate 3 section, a
+  timeout and a spawn failure are all "measured nothing" and fail. The section
+  ends at the next `━━━ Gate N` heading or at the `[xp-gate check` tally — that
+  tally says `10 passed`, and letting it in would let the run answer for a gate
+  that printed no verdict.
+- **`audit`'s third layer reads that report instead of hp-gate's JSON**, and its
+  `--json` key is now `complexity` (was `blindSpot`).
+- **`verify`'s `coveredGateFiles` counts files against the extension list read
+  from the live `gates/common.ts`**, not against a regex this skill maintains. An
+  upstream regression now drops the count to 0 and the `gate tools` row warns,
+  where hp-gate would still have counted 83 files from its own list and said
+  nothing was wrong. It also no longer spawns a subprocess, so `verify --quick`
+  lost one.
+- **`check.mjs` tiers**: `lib` runs `full-tree.mjs`; `entry` and `full` get the
+  same scan from `audit --gates` (layer 3) rather than running it twice — the
+  same answer twice is not more verification. CI's `hp-gate` job became a
+  `full-tree` job, which installs xp-gate and runs the same script.
+- **The gray box's Gate 3 case plants `src/complex.mjs`, not `.js`.** Planting
+  `.js` proved the harness while leaving the case #732 actually broke untested;
+  now a blind Gate 3 fails the audit instead of passing it.
+- **Cost, measured 2026-12-17 (load 0.7–1.2, three samples):** `full-tree`
+  16–26 s against hp-gate's 4.5 s, and `audit --gates` 25–28 s against ~5 s. The
+  scan is slower because it now runs the real gate, and therefore its whole
+  report. That is the price of not keeping a second implementation, and it is
+  recorded rather than hidden.
+
 ## [2.3.0] - 2026-12-15
 
 ### Added

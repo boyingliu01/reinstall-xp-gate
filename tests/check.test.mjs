@@ -24,27 +24,33 @@ test('documentation-only changes run nothing', () => {
 });
 
 test('a test-only change runs just the files that changed', () => {
-  const files = ['tests/ccn.test.mjs'];
+  const files = ['tests/full-tree.test.mjs'];
   assert.equal(tier(files), 'tests');
   const plan = planFor('tests', files);
-  assert.deepEqual(plan.commands, [['--test', 'tests/ccn.test.mjs']]);
+  assert.deepEqual(plan.commands, [['--test', 'tests/full-tree.test.mjs']]);
   assert.equal(plan.onlyTests, true, 'and not the whole suite');
 });
 
-test('a library change runs the full suite plus hp-gate, and never mutation', () => {
+test('a library change runs the full suite plus the whole-tree scan, and never mutation', () => {
   const files = ['scripts/lib/tools.mjs'];
   assert.equal(tier(files), 'lib');
   const commands = planFor('lib', files).commands;
   assert.deepEqual(commands[0], ['--test', 'all']);
-  assert.ok(commands.some((c) => c.includes('scripts/hp-gate.mjs')));
+  assert.ok(commands.some((c) => c.includes('scripts/full-tree.mjs')),
+    'a library change must still get the whole-tree complexity scan');
   assert.equal(commands.some((c) => c.includes('scripts/mutation.mjs')), false,
     'mutation is 145 s and belongs to the release tier');
 });
 
-test('an entry-script change also runs the gray box', () => {
+test('an entry-script change also runs the gray box, which carries the whole-tree scan', () => {
   const files = ['scripts/reinstall.mjs'];
   assert.equal(tier(files), 'entry');
-  assert.ok(planFor('entry', files).commands.some((c) => c.includes('scripts/audit.mjs')));
+  const commands = planFor('entry', files).commands;
+  assert.ok(commands.some((c) => c.includes('scripts/audit.mjs')));
+  // Layer 3 of `audit --gates` IS the whole-tree scan, so `entry` must not run
+  // `full-tree.mjs` on top of it -- the same answer twice is not more verification.
+  assert.equal(commands.some((c) => c.includes('scripts/full-tree.mjs')), false,
+    'audit --gates already includes the whole-tree scan');
 });
 
 test('a change that mixes kinds takes the strictest tier', () => {

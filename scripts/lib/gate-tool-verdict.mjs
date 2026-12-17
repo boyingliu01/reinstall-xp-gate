@@ -21,12 +21,13 @@ import { cmpVersion } from './tools.mjs';
  * a real finding. This is NOT the same question as xp-gate the package being
  * one release behind, which stays INFO (`isFreshnessAdvisory` in verify.mjs).
  *
- * `coveredFiles` is how many source files `hp-gate` measured, from
- * `hp-gate --json --files-only` (0.2 s). MEASURED 2026-12-11: the tool row said
- * PASS while Gate 3 reported `SKIP (no changed .ts/.js files)` -- this
- * repository is ESM, and xp-gate's gates filter by extension, so the complexity
- * gate saw nothing at all. A PASS that means "the tools are current and nothing
- * else was checked" has to say so.
+ * `coveredFiles` is how many files xp-gate's Gate 3 would grade here, counted
+ * from the extension list in its own `gates/common.ts` (see
+ * `verify.coveredGateFiles`). MEASURED 2026-12-11: the tool row said PASS while
+ * Gate 3 reported `SKIP (no changed .ts/.js files)` -- this repository is ESM,
+ * and xp-gate's gates filter by extension, so the complexity gate saw nothing at
+ * all. A PASS that means "the tools are current and nothing else was checked"
+ * has to say so.
  *
  * `undefined` (no answer asked) is treated like 0: unasked is not measured.
  *
@@ -75,13 +76,13 @@ function reasonText(row) {
 }
 
 /**
- * Everything is current, but the complexity check measured 0 files.
+ * Everything is current, but the complexity gate had nothing to measure.
  *
  * WARN rather than PASS: the tool versions are genuinely current, and that is
  * exactly the sentence an operator would read as "the machine is verified".
  */
 function blindVerdict(rows) {
   const versions = rows.map((r) => `${r.name} ${r.version || '?'}`).join(', ');
-  return ['gate tools', 'WARN', `${versions}（全为最新，但 hp-gate 扫描了 0 个源文件：`
-    + 'Gate 3 按扩展名过滤，本仓库是 .mjs，复杂度检查实际未覆盖）'];
+  return ['gate tools', 'WARN', `${versions}（全为最新，但复杂度门禁 0 个源文件可量：`
+    + 'xp-gate 的扩展名列表与本仓库源码没有交集，复杂度检查实际未覆盖）'];
 }

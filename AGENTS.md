@@ -14,12 +14,14 @@
 判据是**门禁自己说的**，不是本地测试绿了。具体表示：
 
 - `node scripts/check.mjs` 通过（分档：`tests` / `lib` / `entry` / `full`）；
-- `node scripts/hp-gate.mjs` 通过（CCN ≤ 5，覆盖 xp-gate 扩展名列表之外的 `.mjs`/`.cjs`）；
-- `node scripts/audit.mjs` 通过（灰盒：门禁真的拦得住注入的缺陷，且对照组干净）；
+- `node scripts/full-tree.mjs` 通过（xp-gate 自己的 Gate 3 扫全树，CCN ≤ 5，
+  且**真的量过**——`SKIPPED` 按未测量判失败，不当通过）；
+- `node scripts/audit.mjs` 通过（灰盒：门禁真的拦得住注入的缺陷，且对照组干净；
+  第 3 层就是上面的全树复杂度）；
 - 发版前 `node scripts/mutation.mjs` 20/20（变异全部被测试抓到）；
 - 工作树被 xp-gate 的 pre-commit / pre-push 钩子放行，无 FAIL 门禁。
 
-**「全仓」的含义**：不接受「只检查了改动文件」。`hp-gate` 与 `audit` 扫全量，
+**「全仓」的含义**：不接受「只检查了改动文件」。`full-tree` 与 `audit` 扫全量，
 `check` 的档位只决定跑得多重，不决定是否豁免某个文件。
 
 ### 外部质量达标
@@ -44,7 +46,7 @@
 ```bash
 # 内部
 node scripts/check.mjs          # 按改动分档，最常用的入口
-node scripts/hp-gate.mjs        # 全量复杂度与语法
+node scripts/full-tree.mjs      # 全树复杂度（xp-gate Gate 3, GATE_SCOPE=all）
 node scripts/audit.mjs          # 灰盒，确认门禁仍有效
 node scripts/mutation.mjs       # 仅发版前
 

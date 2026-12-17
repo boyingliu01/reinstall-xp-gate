@@ -607,7 +607,7 @@ if [ "$DRY_RUN" = 0 ]; then
   printf '\n   下一步（本脚本刻意不代做，因为它们会改动全局状态）：\n'
   printf '     1. xp-gate install --global && xp-gate update-hooks --global\n'
   printf '     2. 重跑 skill 同步：node %s/scripts/install.mjs\n' "$REPO_ROOT"
-  printf '     3. 全量门禁：npm test && node scripts/coverage.mjs && node scripts/hp-gate.mjs && node scripts/mutation.mjs\n'
+  printf '     3. 全量门禁：npm test && node scripts/coverage.mjs && node scripts/full-tree.mjs && node scripts/mutation.mjs\n'
   printf '        （mutation 需先有 jscpd/lizard 且耗时较长）\n'
   printf '     4. xp-gate check . --all\n'
   printf '\n   注意：不要设全局 core.hooksPath，改本仓库 .git/hooks 才不会影响其它项目。\n'

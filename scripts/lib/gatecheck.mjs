@@ -154,17 +154,19 @@ export const CASES = [
     plant: (dir) => {
       fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
       // Ten mutually exclusive branches: CCN 11, above the default block
-      // threshold of 10. Written as plain JS so Gate 1 would accept it too.
+      // threshold of 10. Written as ESM, because that is the extension this
+      // repository's sources actually use -- see the note on `expect` below.
       const branches = Array.from({ length: 10 }, (_, i) => `  if (n === ${i}) return ${i};`).join('\n');
       fs.writeFileSync(
-        path.join(dir, 'src', 'complex.js'),
-        `function tangled(n) {\n${branches}\n  return -1;\n}\nmodule.exports = { tangled };\n`,
+        path.join(dir, 'src', 'complex.mjs'),
+        `export function tangled(n) {\n${branches}\n  return -1;\n}\n`,
       );
     },
     expect: 'blocked',
-    // .js is in Gate 3's extension regex, so this case is not affected by
-    // xp-gate#732. A pass here therefore proves the harness works even if the
-    // .mjs gap (covered by scripts/hp-gate.mjs) is still open.
+    // A `.mjs` file, not `.js`: this repository IS ESM, and #732 is exactly the
+    // defect that made Gate 3 skip these files while reporting a pass. Planting
+    // `.js` would prove the harness while leaving the case that matters
+    // untested -- the gray box is what says the blind spot is still closed.
   },
   {
     id: 2,

@@ -55,3 +55,35 @@ test('verdictOf does not treat the word FAILED in a path as a failure', () => {
   // documenting the current behaviour stops someone "fixing" it blind.
   assert.equal(verdictOf('PASSED - scanned ./failed-tests.js'), 'passed');
 });
+
+// MEASURED 2026-12-17: Gate 3 embeds its whole lizard CSV in the messages when
+// it blocks (gate-3.ts puts `rawOutput` into the verdict), and a CSV row for
+// this repository's own `reinstall.mjs` carries the identifier `skippedLine`.
+// The unbounded `/SKIPPED/i` matched inside it, so a run that BLOCKED on a
+// CCN-20 function came back as `skipped` -- "nothing was measured" -- hiding a
+// real finding behind a claim that nobody looked. `FAILED` already had word
+// boundaries; the other three did not, and `PASSED` was the fail-open one.
+const CSV_ROW_WITH_A_VERDICT_WORD = '3,1,19,1,3,"skippedLine@374-376@scripts/reinstall.mjs",'
+  + '"scripts/reinstall.mjs","skippedLine","skippedLine ( r )",374,376';
+
+test('verdictOf does not read an identifier containing a verdict word as a verdict', () => {
+  assert.equal(verdictOf(CSV_ROW_WITH_A_VERDICT_WORD), 'unknown');
+  assert.equal(verdictOf('const hasPassed = true;'), 'unknown');
+  assert.equal(verdictOf('isBlocked: false'), 'unknown');
+});
+
+test('verdictOf still reads the real skip, pass and block tokens', () => {
+  assert.equal(verdictOf('⏭️  SKIPPED - Complexity (no source files to check).'), 'skipped');
+  assert.equal(verdictOf('✅ PASSED - All functions within complexity threshold (5).'), 'passed');
+  assert.equal(verdictOf('❌ BLOCKED - 1 functions with CCN > 5 found.'), 'blocked');
+});
+
+test('verdictOf reads a blocked Gate 3 that carries its lizard CSV as blocked', () => {
+  const block = [
+    'Checking complexity for source files...',
+    CSV_ROW_WITH_A_VERDICT_WORD,
+    '❌ BLOCKED - 1 functions with CCN > 5 found.',
+    'Refactor high-complexity functions to keep below 5 complexity.',
+  ].join('\n');
+  assert.equal(verdictOf(block), 'blocked');
+});

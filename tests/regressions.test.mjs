@@ -54,7 +54,8 @@ test('the live xp-gate no longer has the blind spot this skill compensates for',
     open.map((r) => r.id),
     [],
     `still-open compensations: ${open.map((r) => `${r.id} via ${r.compensation}`).join(', ')} — ` +
-      'delete the compensation from SKILL.md rather than leaving it to read as coverage',
+      'upstream dropped .mjs again, so the two compensations are load-bearing now: ' +
+      'confirm scripts/full-tree.mjs and the Gate 3 gray-box case both still fail a blind run',
   );
 });
 
