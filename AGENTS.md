@@ -18,7 +18,7 @@
   且**真的量过**——`SKIPPED` 按未测量判失败，不当通过）；
 - `node scripts/audit.mjs` 通过（灰盒：门禁真的拦得住注入的缺陷，且对照组干净；
   第 3 层就是上面的全树复杂度）；
-- 发版前 `node scripts/mutation.mjs` 20/20（变异全部被测试抓到）；
+- 发版前 `node scripts/mutation.mjs`，当前为 35/35（以 `scripts/lib/mutations.mjs` 的 `MUTATIONS` 为准，全部被测试抓到）；
 - 工作树被 xp-gate 的 pre-commit / pre-push 钩子放行，无 FAIL 门禁。
 
 **「全仓」的含义**：不接受「只检查了改动文件」。`full-tree` 与 `audit` 扫全量，

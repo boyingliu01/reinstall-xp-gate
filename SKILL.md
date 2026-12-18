@@ -1,6 +1,6 @@
 ---
 name: reinstall-xp-gate
-version: 2.0.2
+version: 2.5.1
 description: >
   跨 agent 全新重装 xp-gate：快照用户配置 → 用 xp-gate 命令卸载并清理历史残留 →
   安装 npm 最新版 → 依赖工具升级到可达最新 → 逐 agent 校验 skill、插件、钩子真实生效。
@@ -79,18 +79,26 @@ DSH 在 spawn 子进程时**主动擦除**所有「凭据形状」的环境变�
 - 强制广播 `WM_SETTINGCHANGE` —— 广播返回成功，子进程仍读不到
 
 **能用的补偿**：该模块注释自己写了正规出口——「显式提供的 env 层在擦除之后合并」，
-所以在 spawn 时自己带 `env` 就能穿过。本机已按此修好 `delphi-review`：
+所以在 spawn 时自己带 `env` 就能穿过。本机已按此修好 `delphi-review`，入口在程序启动时
+就把缺失的凭据补回 `process.env`，而不是只在 spawn 处补：
 
 ```
-~/.local/share/xp-gate/bin/delphi-review.mjs   # hydrateCredentials()：入口处从 Windows 用户级注册表补回缺失凭据
-~/.local/bin/delphi-review                     # shim，顺带修了 /c/... 直接传给 node 的 MSYS 路径 bug（pwd -W）
+~/.local/share/xp-gate/bin/delphi-env-bridge.mjs  # hydrateCredentials()：从 .zshrc/.bashrc/.profile/.bash_profile 补回凭据
+~/.local/bin/delphi-review                        # shim：--self-report 查运行中插件版本，其余参数透传给 bridge
 ```
 
 要点：**注入必须放在程序入口**。`delphi-review` 有配置校验、席位解析、子进程 spawn 三处都读
 `process.env`，只在 spawn 处补会漏——这是第一版修法失败的原因。
 
-换了机器或重装后要复验：清掉环境变量跑 `delphi-review --subject <文件>`，
-三席能返回真实 `model_used` 即正常。注意参数是 `--subject` 不是 `--input-file`。
+换了机器或重装后要复验两件事，**第一件不花钱、先做**：
+
+1. 运行中插件版本：`~/.local/bin/delphi-review --self-report` —— 打印 `disk=X.Y.Z` 与
+   `verdict=...`。`verdict=stale` 说明运行中的 DSH 还挂着旧插件（`dsh plugin add` /
+   pnpm 装包不触发 profile 重新组合），需重启 DSH 或改 `cordis.patch.yml` 触发重载。
+2. 三席真实路由：跑一次真实评审（会产生外部模型调用），确认返回真实 `model_used`。
+   **当前 CLI 要 `--expert`、`--input`（或 `--input-file`）、`--round`、`--config` 四个参数，
+   `--subject` 已不被接受**（上游接口会变，不确定时直接跑 `delphi-review` 看
+   `Missing required arguments` 提示，不要凭记忆写死子命令）。
 
 
 ## 运行方式
@@ -388,8 +396,9 @@ npm run check -- --base origin/main
 就躺在工作树里等着被提交。现在 `mutation.mjs` 会在启动时检查 `.mutation-state/` 并自动
 还原，同时在 SIGINT/SIGTERM 上恢复后退出。
 
-改这个 skill 的代码后跑 `node scripts/mutation.mjs`：往生产代码注入 20 个已知缺陷，
-全部必须被测试抓到。全绿只证明「测试和代码看法一致」，不证明「代码错了测试会知道」——
+改这个 skill 的代码后跑 `node scripts/mutation.mjs`：往生产代码注入当前变异表里的全部缺陷
+（2026-12-18 为 35 个，以 `scripts/lib/mutations.mjs` 的 `MUTATIONS` 为准），全部必须被测试抓到。
+全绿只证明「测试和代码看法一致」，不证明「代码错了测试会知道」——
 第一版 `pruneDeadRoots` 的测试就是这么假通过的。`error` 单独作为一种结果，避免
 「测试跑不起来」被误报成「变异存活」；`SKIPPED`（锚点过期）同样单独报告，
 因为锚点失配的变异什么也没验证，静默跳过会让门禁看起来还是绿的。

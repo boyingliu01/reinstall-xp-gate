@@ -122,7 +122,7 @@ node scripts/full-tree.mjs --json    # 机器可读
 ## 变异测试：测试真的会失败吗
 
 ```bash
-node scripts/mutation.mjs           # 16 个变异，全部必须被抓
+node scripts/mutation.mjs           # 当前 35 个变异（以 scripts/lib/mutations.mjs 为准），全部必须被抓
 node scripts/mutation.mjs --verbose # 显示是哪个测试抓到的
 ```
 
