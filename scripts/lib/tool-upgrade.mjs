@@ -201,14 +201,17 @@ function noAnswer(shaped, label) {
  * refuses to take in the read-only report.
  */
 export async function upgradeChecked(row, deps = {}) {
-  // The RESOLVED bag, so `dryRun` has its default too; an injected lookup is
-  // still the one that runs (see `resolveDeps` for the regression this guards).
+  // The RESOLVED bag, so `dryRun` has its default too -- and so the caller's
+  // injected `upgradeLatestFor` is the one that actually runs (see
+  // `resolveDeps` for the regression this guards). Calling the module-level
+  // function directly ignored every injected lookup and sent tests to npm for
+  // real; the bag exists precisely so that cannot happen.
   const d = resolveDeps(deps);
   // `upgradeLatestFor` resolves its own lookups, so it gets the caller's bag
   // unchanged -- two resolves would only re-apply defaults over an injected
   // seam (measured 2026-12-11: that is exactly how four tests downloaded
   // gitleaks from GitHub instead of using their stub).
-  const found = await upgradeLatestFor(row, d);
+  const found = await d.upgradeLatestFor(row, d);
   return behindVerdict(row, found, d) || unverified(row, found) || upToDateVerdict(row, found) || install(row, found, d);
 }
 

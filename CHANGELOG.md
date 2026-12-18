@@ -4,6 +4,20 @@ All notable changes to this skill are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [Semantic Versioning](https://semver.org/).
 
+## [2.5.1] - 2026-12-18
+
+### Fixed
+
+- **`upgradeChecked` ignored the injected `upgradeLatestFor` seam.** It called
+  the module-level function directly instead of the resolved bag's, so every
+  injected lookup was bypassed and the real npm/pip/GitHub sources were hit --
+  two tests failed against the live network (`jscpd` answered 5.4.4 while the
+  test stub said 5.4.3) and `upgradeAll`'s merged seams were silently dropped
+  one layer down, the exact regression `resolveDeps` was written to prevent.
+  Now the resolved bag's seam runs, with its own default standing in when no
+  caller injected one. Validated 2026-12-18: 452/452 tests, 35/35 mutations
+  killed, full-tree Gate 3 PASSED.
+
 ## [2.5.0] - 2026-12-17
 
 ### Added
