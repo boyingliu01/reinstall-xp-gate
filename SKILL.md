@@ -41,7 +41,8 @@ description: >
 | `uninstall` 与 skill | 0.37.2 里 `planSkillRemovals` 只有定义、无调用点，所有 agent 的 skill 副本都留下 | 对比旧发布包逐字节清理；改动过的副本保留并备份 |
 | `uninstall` 与 Qoder 模板 | 只硬编码清理 opencode 的 `git-hooks-template` | 清理其他 agent 的同名目录（先验证含 xp-gate 标记） |
 | `uninstall` 与 npm 包 | 只反向执行 init，不删全局包 | 显式 `npm uninstall -g` |
-| `bootstrap` / `install-tools`、`doctor --fix` | 只补缺失，不升级（doctor 报落后工具时只给命令，不执行） | 阶段 3 的升级**每次都跑、默认开启**，见下方「依赖工具升级」 |
+| `bootstrap` / `doctor --fix` | 只补缺失，不升级；`doctor` 报落后工具时只给命令，不执行 | 阶段 3 的升级**每次都跑、默认开启**，见下方「依赖工具升级」 |
+| `install-tools` | 当前版本已能补齐缺失 + 升级 outdated + 去重（`check-tools --all --json` 可先看哪些落后）；不带 `--all` 只看项目语言集 | 阶段 3 可直接委托 `xp-gate install-tools --all --yes`，自研升级逻辑与它重复 |
 | `update-skill --all` | 只更新「已部署过」的 skill，补不了缺失项 | 缺失/漂移项逐个 `install-skill <name> --force` |
 | 非官方 agent | CLI 只认 qoder/claude/opencode/dsh | Trae/WorkBuddy/CodeBuddy/Codex/Cline/DWS/Pi 等直接按目录复制 |
 | PATH 陈旧 | 工具已安装但当前进程 PATH 看不到，doctor 报 Not found | 脚本从注册表合并 PATH 后再探测；必要时 `xp-gate doctor --refresh-env` |
