@@ -81,3 +81,9 @@ test('a snapshot without a doctor block is reported, not treated as clean', () =
   assert.match(src, /没有 doctor\.checks/, 'an unusable snapshot must say why');
   assert.match(src, /doctor \(reused\)[\s\S]{0,80}'FAIL'/, 'and must not silently pass');
 });
+
+test('self-copy check excludes the source checkout like parity does', () => {
+  // ~/xp-gate/skills is the upstream repo, never an INSTALL_ROOTS target;
+  // counting it made `reinstall-xp-gate copy` warn forever on a healthy install.
+  assert.match(src, /const selfRoots = roots\.filter\(\(r\) => !r\.sourceCheckout\)/);
+});

@@ -301,9 +301,13 @@ if (!pkg) {
     add('skills parity', 'PASS', `${names.length} skills × ${parityRoots.length} agents 全部一致${excluded}`);
   }
 
-  const selfMissing = roots.filter((r) => !isFile(path.join(r.dir, 'reinstall-xp-gate', 'SKILL.md')));
+  // Same exclusion as parity: the source checkout is not an install target
+  // (`INSTALL_ROOTS` never includes `~/xp-gate/skills`), so counting it here
+  // made a healthy install warn forever.
+  const selfRoots = roots.filter((r) => !r.sourceCheckout);
+  const selfMissing = selfRoots.filter((r) => !isFile(path.join(r.dir, 'reinstall-xp-gate', 'SKILL.md')));
   if (selfMissing.length) add('reinstall-xp-gate copy', 'WARN', `以下 agent 未分发: ${selfMissing.map((r) => r.agent).join(', ')}`);
-  else add('reinstall-xp-gate copy', 'PASS', `${roots.length} 个 agent 根均已分发`);
+  else add('reinstall-xp-gate copy', 'PASS', `${selfRoots.length} 个 agent 根均已分发`);
 }
 
 if (deadRoots.length) {
